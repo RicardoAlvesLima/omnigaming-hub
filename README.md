@@ -38,6 +38,11 @@ e deixa você navegar e jogar sem tocar no teclado. Software livre, licença GPL
   - *Pôster*: sem destaque, capas verticais, arte do jogo desfocada no fundo;
   - *Cinema*: arte ocupando a tela toda, uma prateleira, partículas;
   - *Alto contraste*: sem animações, contraste máximo.
+- **Criar o próprio estilo** (Ajustes → Aparência → Criar meu estilo): um assistente em 5 passos
+  (ponto de partida, layout, cores, movimento, salvar) com pré-visualização, e um **Ajuste avançado**
+  com todas as opções (formato e tamanho dos cartões, destaque, cantos, letras, efeito de foco, fundo,
+  velocidade). Tudo funciona só com o controle. O estilo vira um tema JSON salvo nas configurações;
+  "Copiar tema (JSON)" exporta para compartilhar.
 
 ## Controles no Hub
 
@@ -199,7 +204,7 @@ Copie um arquivo de `src/themes/`, mude o `id` e registre em `src/theme.ts`. Dá
 
 - Esconder o controle original (HidHide no Windows, captura exclusiva no Linux) e repassar vibração.
 - Editor de mapeamento na TV (aperta o botão, depois a tecla) e camadas.
-- Editor de temas dentro do app e importação de temas `.json`.
+- Importar temas `.json` de outras pessoas, renomear estilos e editor por blocos (reordenar prateleiras).
 - Teclado virtual para digitar com o controle.
 
 ## Licença

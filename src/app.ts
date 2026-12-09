@@ -8,11 +8,12 @@ import { api, isWindows, shortcutLocalId, type Api } from "./api";
 import { setBackground, setBackgroundArt } from "./background";
 import { GLYPHS, startInput, type Action, type PadKind } from "./input";
 import { applyTokens, THEMES, type Theme } from "./theme";
+import { cloneTheme, exportTheme, isTheme, q, QUESTIONS, STEPS, type Opt, type Question } from "./style";
 import type { ConnectorStatus, Game, InputProfile, InputStatus, LibInfo, SteamWebStatus } from "./types";
 
 type Screen =
   | "home" | "library" | "downloads" | "settings" | "game"
-  | "accounts" | "controls" | "appearance" | "install-settings" | "about" | "steam" | "onboarding";
+  | "accounts" | "controls" | "appearance" | "install-settings" | "about" | "steam" | "onboarding" | "style" | "style-adv";
 const MAIN: Screen[] = ["home", "library", "downloads", "settings"];
 type Overlay = null | "install" | "osk" | "add" | "confirm" | "more";
 type Filter = "all" | "installed" | "missing" | "fav";
@@ -56,6 +57,12 @@ const S = {
   confirm: null as null | { title: string; text: string; ok: string; danger?: boolean; run: () => void | Promise<void> },
   qr: null as null | { svg: string; scanned: boolean; interval: number },
   steamMode: "choose" as "choose" | "key",
+  draft: null as Theme | null,
+  draftBase: null as Theme | null,
+  draftBaseIdx: 0,
+  editingId: null as string | null,
+  styleStep: 0,
+  advTab: 0,
 };
 
 // ---------- utilidades ----------
@@ -73,6 +80,7 @@ const saveSettings = () =>
   void S.api.saveSettings({
     theme: theme().id, accent: S.accentIdx, gameProfiles: S.gameProfiles, installLib: S.installLib,
     askFolder: S.askFolder, favs: S.favs, onboarded: S.onboarded, motionOff: S.motionOff,
+    customThemes: THEMES.filter((x) => x.id.startsWith("custom-")),
   });
 
 const rtf = new Intl.RelativeTimeFormat("pt-BR", { numeric: "auto" });
@@ -136,11 +144,11 @@ function libraryList(): Game[] {
 
 // ---------- peças ----------
 
-type Hint = [keyof ReturnType<typeof glyph> | "lbrb", string];
+type Hint = [keyof ReturnType<typeof glyph> | "lbrb" | "lr", string];
 function hints(items: Hint[]): string {
   const g = glyph();
   return `<footer class="ft">${items
-    .map(([k, t]) => `<span>${k === "lbrb" ? `<kbd>${g.lb} ${g.rb}</kbd>` : k === "menu" ? `<kbd>${g.menu}</kbd>` : `<kbd class="round">${g[k]}</kbd>`}${esc(t)}</span>`)
+    .map(([k, t]) => `<span>${k === "lbrb" ? `<kbd>${g.lb} ${g.rb}</kbd>` : k === "lr" ? `<kbd>◀ ▶</kbd>` : k === "menu" ? `<kbd>${g.menu}</kbd>` : `<kbd class="round">${g[k]}</kbd>`}${esc(t)}</span>`)
     .join("")}</footer>`;
 }
 
@@ -393,6 +401,7 @@ function appearanceHtml(): string {
   const t = theme();
   return `<div class="screen top-pad">${crumb("Ajustes", "Aparência")}<h2 class="sec">Tema</h2><p class="lead">O layout muda junto: blocos, cartões e animações.</p>${themeCards()}
     <h2 class="sec">Cor de destaque</h2><div class="swatches">${t.accents.map((a, i) => `<button class="f swatch${i === S.accentIdx ? " on" : ""}" data-k="ac:${i}" data-do="accent" data-i="${i}" style="background:${a.c}" aria-label="${esc(a.name)}"></button>`).join("")}</div>
+    <div class="actions">${btn("Criar meu estilo", null, { primary: true, k: "ap:new", act: "style-new" })}${t.id.startsWith("custom-") ? btn("Editar este estilo", null, { k: "ap:edit", act: "style-edit" }) + btn("Excluir", null, { k: "ap:del", act: "style-del", danger: true }) : ""}</div>
     <div class="stack narrow">${toggle("Reduzir movimento", S.motionOff, "mo", "toggle-motion", "Desliga animações de fundo e transições")}</div></div>${hints([["a", "Escolher"], ["b", "Voltar"]])}`;
 }
 
@@ -436,7 +445,155 @@ function screenHtml(): string {
     case "install-settings": return installSettingsHtml();
     case "about": return aboutHtml();
     case "onboarding": return onboardingHtml();
+    case "style": return styleHtml();
+    case "style-adv": return styleAdvHtml();
   }
+}
+
+// ---------- criar estilo ----------
+
+const isStyle = (s: Screen) => s === "style" || s === "style-adv";
+const ADV_TABS: { id: Question["group"]; name: string }[] = [{ id: "layout", name: "Layout" }, { id: "style", name: "Estilo" }, { id: "motion", name: "Animação" }];
+
+function applyDraft() {
+  if (!S.draft) return;
+  applyTokens(S.draft, S.draft.accents[0]);
+  setBackground(S.draft, S.motionOff);
+}
+function refreshDraft() { applyDraft(); render(); }
+function discardDraft() { S.draft = null; applyTokensNow(); }
+
+function startStyle(edit: boolean) {
+  S.draft = cloneTheme(theme());
+  S.draftBase = cloneTheme(S.draft);
+  S.editingId = edit ? theme().id : null;
+  S.styleStep = edit ? 1 : 0;
+  S.advTab = 0;
+  go("style", { push: true });
+}
+
+function currentIdx(qq: Question): number {
+  const v = qq.get(S.draft!);
+  return Math.max(0, qq.opts(S.draft!).findIndex((o) => o.v === v));
+}
+function setQ(qid: string, i: number) {
+  const qq = q(qid);
+  const o = qq.opts(S.draft!)[i];
+  if (!o || !S.draft) return;
+  qq.set(S.draft, o.v);
+  refreshDraft();
+}
+function adjust(qid: string, d: number) {
+  const qq = q(qid);
+  const n = qq.opts(S.draft!).length;
+  setQ(qid, (currentIdx(qq) + d + n) % n);
+}
+
+function previewHtml(t: Theme): string {
+  const k = 0.27;
+  const hero = t.layout.blocks.includes("hero");
+  const por = t.layout.shelves.card === "portrait";
+  const cw = Math.round(t.layout.shelves.cardWidth * k);
+  const ch = Math.round(por ? cw * 1.5 : (cw * 215) / 460);
+  const gap = Math.max(3, Math.round(t.layout.shelves.gap * k));
+  const shelves = hero && por ? 1 : 2;
+  const card = (i: number) => `<i class="pv-card${i === 1 ? " on" : ""}" style="width:${cw}px;height:${ch}px;background:linear-gradient(135deg,hsl(${(i * 47 + 12) % 360} 48% 38%),hsl(${(i * 47 + 50) % 360} 48% 22%))"></i>`;
+  const shelf = `<div class="pv-shelf">${t.layout.shelves.labels ? `<b class="pv-lab"></b>` : ""}<div class="pv-track" style="gap:${gap}px">${[0, 1, 2, 3, 4, 5, 6].map(card).join("")}</div></div>`;
+  return `<div class="pv" aria-hidden="true"><div class="pv-hd"><b></b><span><i class="on"></i><i></i><i></i></span></div>
+    ${hero ? `<div class="pv-hero" style="height:${Math.round(t.layout.hero.height * k)}px"><div><u></u><b></b><s></s><em></em></div><i></i></div>` : ""}${shelf.repeat(shelves)}</div>`;
+}
+
+function optBtn(qid: string, o: Opt, i: number, on: boolean, first: boolean): string {
+  return `<button class="f opt${on ? " on" : ""}" data-k="op:${qid}:${i}" data-do="st-set" data-q="${qid}" data-i="${i}"${first ? " data-first" : ""}><b>${esc(o.label)}</b>${o.sub ? `<small>${esc(o.sub)}</small>` : ""}</button>`;
+}
+
+function styleHtml(): string {
+  const d = S.draft;
+  if (!d) return `<div class="screen top-pad">${empty("Nada para editar", "Volte para Aparência.", btn("Voltar", glyph().b, { k: "e:back", act: "back", first: true }))}</div>`;
+  const g = glyph();
+  const step = STEPS[S.styleStep];
+  const bar = `<div class="steps-bar">${STEPS.map((s, i) => `<span class="stp${i === S.styleStep ? " on" : ""}"><i>${i < S.styleStep ? "✓" : i + 1}</i>${esc(s.name)}</span>`).join("<hr>")}</div>`;
+  let body = "";
+  if (S.styleStep === 0) {
+    body = `<div class="themes">${THEMES.map((x, i) => `<button class="f theme-card${i === S.draftBaseIdx ? " on" : ""}" data-k="sb:${i}" data-do="st-base" data-i="${i}"${i === S.draftBaseIdx ? " data-first" : ""} style="background:${x.tokens.panel};color:${x.tokens.text}"><span class="mini" style="background:${x.tokens.bg}">${miniLayout(x)}</span><b>${esc(x.name)}</b><small>${describe(x)}</small></button>`).join("")}</div>`;
+  } else if (S.styleStep < 4) {
+    let firstDone = false;
+    body = step.qs.map((id) => {
+      const qq = q(id);
+      const all = qq.opts(d);
+      const idxs = qq.quick ?? all.map((_, i) => i);
+      const cur = currentIdx(qq);
+      const row = idxs.map((i) => {
+        const first = !firstDone && i === cur; if (first) firstDone = true;
+        return optBtn(id, all[i], i, i === cur, first);
+      }).join("");
+      return `<div class="qrow"><h3>${esc(qq.label)}</h3><div class="opt-row">${row}</div></div>`;
+    }).join("");
+  } else {
+    const parts = ["card", "palette", "accent", "focus", "bg"].map((id) => { const qq = q(id); return qq.opts(d)[currentIdx(qq)].label; });
+    body = `<p class="lead big">${esc(parts.join(" · "))}</p>`;
+  }
+  const next = S.styleStep < 4 ? btn(`Próximo: ${STEPS[S.styleStep + 1].name}`, g.a, { primary: true, k: "st:next", act: "st-next" })
+    : btn(S.editingId ? "Salvar alterações" : "Salvar e usar", g.a, { primary: true, k: "st:save", act: "st-save", first: true });
+  const actions = `<div class="actions">${next}${S.styleStep ? btn("Voltar", g.b, { k: "st:prev", act: "st-prev" }) : ""}${S.styleStep >= 1 ? btn("Ajuste avançado", null, { k: "st:adv", act: "st-adv" }) : ""}${S.styleStep === 4 ? btn("Copiar tema (JSON)", null, { k: "st:copy", act: "st-copy" }) : ""}</div>`;
+  return `<div class="screen top-pad style">${crumb("Aparência", S.editingId ? "Editar estilo" : "Criar estilo")}${bar}
+    <div class="st-cols"><div class="st-main"><h1>${esc(step.title)}</h1><p class="lead">${esc(step.text)}</p>${body}${actions}</div>
+    <aside class="st-side"><span class="eyebrow">Pré-visualização</span>${previewHtml(d)}</aside></div></div>${hints([["a", "Escolher"], ["b", S.styleStep ? "Passo anterior" : "Sair"], ["lbrb", "Trocar passo"], ["menu", "Salvar"]])}`;
+}
+
+function styleAdvHtml(): string {
+  const d = S.draft;
+  if (!d) return styleHtml();
+  const g = glyph();
+  const grp = ADV_TABS[S.advTab].id;
+  const rows = QUESTIONS.filter((x) => x.group === grp && !((x.id === "heroH" || x.id === "heroArt") && !d.layout.blocks.includes("hero"))).map((qq) => {
+    const o = qq.opts(d)[currentIdx(qq)];
+    return `<button class="f adv-row" data-k="adv:${qq.id}" data-do="st-adj" data-q="${qq.id}" data-adj="1"><span>${esc(qq.label)}</span><span class="val"><i>◀</i><b>${esc(o.label)}</b><i>▶</i></span></button>`;
+  }).join("");
+  const tabs = `<div class="chips adv-tabs">${ADV_TABS.map((t, i) => `<button class="f chip${i === S.advTab ? " on" : ""}" data-k="at:${i}" data-do="adv-tab" data-i="${i}"${i === S.advTab ? " data-first" : ""}>${t.name}</button>`).join("")}</div>`;
+  return `<div class="screen top-pad style">${crumb("Aparência", "Ajuste avançado")}
+    <div class="st-cols"><aside class="st-side big"><span class="eyebrow">Pré-visualização</span>${previewHtml(d)}<p class="dim">Tudo que você muda aparece aqui e no resto do app na hora.</p></aside>
+    <div class="st-main">${tabs}<div class="adv-rows">${rows}</div>
+    <div class="actions">${btn("Salvar tema", g.a, { primary: true, k: "adv:save", act: "st-save" })}${btn("Restaurar", g.x, { k: "adv:reset", act: "st-reset" })}${btn("Copiar tema (JSON)", null, { k: "adv:copy", act: "st-copy" })}</div></div></div></div>${hints([["lr", "Ajustar valor"], ["lbrb", "Trocar aba"], ["x", "Restaurar"], ["menu", "Salvar tema"], ["b", "Voltar"]])}`;
+}
+
+function saveStyle() {
+  if (!S.draft) return;
+  const t = cloneTheme(S.draft);
+  const old = S.editingId ? THEMES.find((x) => x.id === S.editingId) : null;
+  t.id = old?.id ?? `custom-${Date.now().toString(36)}`;
+  t.name = old?.name ?? `Meu estilo ${THEMES.filter((x) => x.id.startsWith("custom-")).length + 1}`;
+  const i = THEMES.findIndex((x) => x.id === t.id);
+  if (i >= 0) THEMES[i] = t; else THEMES.push(t);
+  S.themeIdx = THEMES.indexOf(t);
+  S.accentIdx = 0;
+  S.draft = null;
+  const at = S.history.map((h) => h.screen).lastIndexOf("appearance");
+  if (at >= 0) { S.history.length = at; S.screen = "appearance"; S.fk = ""; } else { S.history = []; S.screen = "appearance"; S.fk = ""; }
+  applyTheme();
+  toast(`${t.name} salvo e em uso`);
+}
+
+async function copyStyle() {
+  if (!S.draft) return;
+  try { await navigator.clipboard.writeText(exportTheme(S.draft)); toast("Tema copiado. Cole em um arquivo .json para compartilhar."); }
+  catch { toast("Não foi possível copiar neste ambiente"); }
+}
+
+/** Atalhos do controle nas telas de criação de estilo. Retorna true se tratou. */
+function styleAction(a: Action): boolean {
+  if (S.screen === "style") {
+    if (a === "b" && S.styleStep > 0) { S.styleStep--; S.fk = ""; render(true); return true; }
+    if (a === "lb" || a === "rb") { S.styleStep = Math.max(0, Math.min(4, S.styleStep + (a === "rb" ? 1 : -1))); S.fk = ""; render(true); return true; }
+    if (a === "menu") { saveStyle(); return true; }
+  } else if (S.screen === "style-adv") {
+    const el = focusedEl();
+    if ((a === "left" || a === "right") && el?.dataset.adj) { adjust(el.dataset.q!, a === "right" ? 1 : -1); return true; }
+    if (a === "lb" || a === "rb") { S.advTab = (S.advTab + (a === "rb" ? 1 : ADV_TABS.length - 1)) % ADV_TABS.length; S.fk = ""; render(); return true; }
+    if (a === "x") { void doAction("st-reset", document.body); return true; }
+    if (a === "menu") { saveStyle(); return true; }
+  }
+  return false;
 }
 
 // ---------- janelas e folhas ----------
@@ -568,6 +725,7 @@ function pushHist() {
 }
 
 function go(screen: Screen, o: { push?: boolean; game?: string } = {}) {
+  if (isStyle(S.screen) && !isStyle(screen)) discardDraft();
   if (S.screen === "steam" && screen !== "steam") qrStop();
   if (o.push) pushHist(); else if (MAIN.includes(screen)) S.history = [];
   if (o.game !== undefined) S.gameId = o.game;
@@ -579,6 +737,8 @@ function go(screen: Screen, o: { push?: boolean; game?: string } = {}) {
 }
 
 function back() {
+  const to = S.history[S.history.length - 1]?.screen;
+  if (isStyle(S.screen) && (!to || !isStyle(to))) discardDraft();
   const h = S.history.pop();
   if (h) {
     if (S.screen === "steam") qrStop();
@@ -747,6 +907,19 @@ async function doAction(what: string, el: HTMLElement) {
     }
     case "theme": S.themeIdx = Number(el.dataset.i); S.accentIdx = 0; applyTheme(); break;
     case "accent": S.accentIdx = Number(el.dataset.i); applyTheme(); break;
+    case "style-new": startStyle(false); break;
+    case "style-edit": startStyle(true); break;
+    case "style-del": confirmDo({ title: `Excluir ${theme().name}?`, text: "O estilo some desta lista. Não dá para desfazer.", ok: "Excluir", danger: true, run: () => { THEMES.splice(S.themeIdx, 1); S.themeIdx = 0; S.accentIdx = 0; applyTheme(); toast("Estilo excluído"); } }); break;
+    case "st-base": { const i = Number(el.dataset.i); S.draftBaseIdx = i; const keep = S.draft!; S.draft = cloneTheme(THEMES[i]); S.draft.id = keep.id; S.draft.name = keep.name; S.draftBase = cloneTheme(S.draft); refreshDraft(); break; }
+    case "st-set": S.fk = el.dataset.k ?? ""; setQ(el.dataset.q!, Number(el.dataset.i)); break;
+    case "st-adj": S.fk = el.dataset.k ?? ""; adjust(el.dataset.q!, 1); break;
+    case "st-next": S.styleStep = Math.min(4, S.styleStep + 1); S.fk = ""; render(true); break;
+    case "st-prev": S.styleStep = Math.max(0, S.styleStep - 1); S.fk = ""; render(true); break;
+    case "st-adv": go("style-adv", { push: true }); break;
+    case "adv-tab": S.advTab = Number(el.dataset.i); render(); break;
+    case "st-reset": if (S.draftBase) { S.draft = cloneTheme(S.draftBase); refreshDraft(); toast("Voltou ao ponto de partida"); } break;
+    case "st-save": saveStyle(); break;
+    case "st-copy": await copyStyle(); break;
     case "toggle-motion": S.motionOff = !S.motionOff; applyTheme(); break;
     case "toggle-ask": S.askFolder = !S.askFolder; saveSettings(); render(); break;
     case "default-lib": S.installLib = el.dataset.p ?? ""; saveSettings(); render(); break;
@@ -948,6 +1121,7 @@ function onAction(a: Action) {
     else if (a === "a") click();
     return;
   }
+  if (isStyle(S.screen) && styleAction(a)) return;
   switch (a) {
     case "up": case "down": case "left": case "right": move(a); return;
     case "a": click(); return;
@@ -990,6 +1164,7 @@ export async function start() {
   document.addEventListener("error", (e) => { if (e.target instanceof HTMLImageElement && !e.target.classList.contains("blur")) e.target.remove(); }, true);
   S.api = await api;
   const saved = await S.api.loadSettings().catch(() => ({}) as Record<string, unknown>);
+  if (Array.isArray(saved.customThemes)) for (const c of saved.customThemes) if (isTheme(c) && c.id.startsWith("custom-") && !THEMES.some((t) => t.id === c.id)) THEMES.push(c);
   const ti = THEMES.findIndex((t) => t.id === saved.theme);
   if (ti >= 0) S.themeIdx = ti;
   if (typeof saved.accent === "number") S.accentIdx = Math.min(saved.accent, theme().accents.length - 1);
