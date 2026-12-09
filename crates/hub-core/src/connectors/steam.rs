@@ -14,6 +14,8 @@ use crate::connector::{Connector, ConnectorError};
 use crate::model::{Art, Game, LaunchSpec};
 use crate::vdf::{self, Value};
 
+use super::steam_web::{SteamWeb, WebStatus};
+
 const CDN: &str = "https://shared.steamstatic.com/store_item_assets/steam/apps";
 /// Ferramentas que a Steam instala como "apps" mas não são jogos.
 const NOT_GAMES: &[&str] = &["228980", "1070560", "1391110", "1628350", "1493710"];
@@ -21,17 +23,32 @@ const NOT_GAME_PREFIXES: &[&str] = &["Proton", "Steam Linux Runtime", "Steamwork
 
 pub struct SteamConnector {
     root: Option<PathBuf>,
+    /// Biblioteca completa pela Web API (opcional, precisa de chave).
+    web: Option<SteamWeb>,
 }
 
 impl SteamConnector {
     /// Procura a instalação da Steam no lugar padrão deste sistema.
     pub fn detect() -> Self {
-        Self { root: find_steam_root() }
+        Self { root: find_steam_root(), web: None }
+    }
+
+    /// Como `detect`, com a biblioteca completa configurável em `config_dir`.
+    pub fn detect_with_web(config_dir: &Path) -> Self {
+        Self { root: find_steam_root(), web: Some(SteamWeb::new(config_dir)) }
+    }
+
+    pub fn web(&self) -> Option<&SteamWeb> {
+        self.web.as_ref()
+    }
+
+    pub fn web_status(&self) -> Option<WebStatus> {
+        self.web.as_ref().map(|w| w.status(self.root.as_deref()))
     }
 
     /// Usa uma pasta da Steam específica (testes, instalações portáteis).
     pub fn at(root: impl Into<PathBuf>) -> Self {
-        Self { root: Some(root.into()) }
+        Self { root: Some(root.into()), web: None }
     }
 
     pub fn root(&self) -> Option<&Path> {
@@ -81,11 +98,60 @@ impl Connector for SteamConnector {
     }
 
     fn scan(&self) -> Result<Vec<Game>, ConnectorError> {
-        let root = self
-            .root
-            .as_deref()
-            .filter(|r| r.is_dir())
-            .ok_or_else(|| ConnectorError::NotFound("Steam".into()))?;
+        let owned = self.web.as_ref().and_then(|w| w.owned(self.root.as_deref()));
+        let root = match self.root.as_deref().filter(|r| r.is_dir()) {
+            Some(r) => r,
+            None if owned.is_some() => Path::new(""),
+            None => return Err(ConnectorError::NotFound("Steam".into())),
+        };
+        let mut games = self.scan_local(root);
+        if let Some(owned) = owned {
+            merge_owned(&mut games, owned, root);
+        }
+        Ok(games)
+    }
+
+    fn notice(&self) -> Option<String> {
+        self.web.as_ref().and_then(|w| w.status(self.root.as_deref()).message)
+    }
+}
+
+/// Junta os jogos da conta aos instalados: completa horas/último acesso e
+/// acrescenta os não instalados (que abrem a instalação na Steam).
+fn merge_owned(games: &mut Vec<Game>, owned: Vec<super::steam_web::OwnedGame>, root: &Path) {
+    for o in owned {
+        let id = format!("steam:{}", o.appid);
+        let last = Some(o.rtime_last_played).filter(|t| *t > 0);
+        let minutes = Some(o.playtime_forever).filter(|m| *m > 0);
+        if let Some(g) = games.iter_mut().find(|g| g.id == id) {
+            g.last_played = g.last_played.or(last);
+            g.playtime_minutes = g.playtime_minutes.or(minutes);
+            continue;
+        }
+        if o.name.is_empty() {
+            continue;
+        }
+        let appid = o.appid.to_string();
+        games.push(Game {
+            id,
+            connector: "steam".into(),
+            source_label: "Steam".into(),
+            title: o.name,
+            installed: false,
+            size_bytes: None,
+            last_played: last,
+            playtime_minutes: minutes,
+            art: art_for(root, &appid),
+            launch: LaunchSpec::Uri { uri: format!("steam://install/{appid}") },
+        });
+    }
+}
+
+impl SteamConnector {
+    fn scan_local(&self, root: &Path) -> Vec<Game> {
+        if root.as_os_str().is_empty() {
+            return vec![];
+        }
         let activity = read_activity(root);
         let mut games = Vec::new();
 
@@ -132,7 +198,7 @@ impl Connector for SteamConnector {
                 });
             }
         }
-        Ok(games)
+        games
     }
 }
 
@@ -305,6 +371,29 @@ mod tests {
         let c = linux_candidates(Path::new("/home/r"));
         assert!(c.iter().any(|p| p.ends_with("com.valvesoftware.Steam/.local/share/Steam")));
         assert!(c.iter().any(|p| p.starts_with("/home/r/snap")));
+    }
+
+    #[test]
+    fn owned_games_fill_gaps_and_add_uninstalled() {
+        use crate::connectors::steam_web::OwnedGame;
+        let mut games = SteamConnector::at("/nao/existe").scan_local(Path::new(""));
+        assert!(games.is_empty());
+        games.push(Game {
+            id: "steam:620".into(), connector: "steam".into(), source_label: "Steam".into(), title: "Portal 2".into(),
+            installed: true, size_bytes: None, last_played: None, playtime_minutes: None, art: Art::default(),
+            launch: LaunchSpec::Uri { uri: "steam://rungameid/620".into() },
+        });
+        let owned = vec![
+            OwnedGame { appid: 620, name: "Portal 2".into(), playtime_forever: 640, rtime_last_played: 1700000000 },
+            OwnedGame { appid: 400, name: "Portal".into(), playtime_forever: 0, rtime_last_played: 0 },
+        ];
+        merge_owned(&mut games, owned, Path::new("/tmp/sem-steam"));
+        assert_eq!(games.len(), 2);
+        assert_eq!(games[0].playtime_minutes, Some(640));
+        let portal = &games[1];
+        assert!(!portal.installed);
+        assert_eq!(portal.last_played, None);
+        assert_eq!(portal.launch, LaunchSpec::Uri { uri: "steam://install/400".into() });
     }
 
     #[test]

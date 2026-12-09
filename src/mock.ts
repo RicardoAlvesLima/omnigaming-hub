@@ -2,7 +2,7 @@
 // Dados de demonstração para rodar a interface no navegador, sem Tauri.
 
 import type { Api } from "./api";
-import type { Game, InputStatus, Snapshot } from "./types";
+import type { Game, InputStatus, Snapshot, SteamWebStatus } from "./types";
 
 const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
@@ -29,6 +29,7 @@ let games: Game[] = [
 ];
 let n = 0;
 let profile = "off";
+let steamKey = false;
 const PROFILES = [
   { id: "off", name: "Desligado", description: "O jogo recebe o controle como ele é." },
   { id: "xinput", name: "Controle Xbox virtual", description: "Para jogos que só aceitam controle de Xbox (XInput)." },
@@ -82,4 +83,19 @@ export const mockApi: Api = {
   async inputSelectPad() {},
   async inputRecheck() {},
   onReturnToHub() {},
+  async steamWebStatus(): Promise<SteamWebStatus> {
+    return { hasKey: steamKey, steamId: "76561198000000001", accounts: [{ steamId: "76561198000000001", name: "Ricardo", mostRecent: true }], owned: steamKey ? 3 : 0 };
+  },
+  async steamWebConfigure(apiKey) {
+    steamKey = !!apiKey;
+    games = games.filter((g) => g.installed);
+    if (steamKey) {
+      for (const [id, t] of [[1245620, "ELDEN RING NIGHTREIGN"], [1174180, "Red Dead Redemption 2"], [271590, "Grand Theft Auto V"]] as const) {
+        const g = steam(id, t);
+        g.installed = false;
+        games.push(g);
+      }
+    }
+  },
+  async openUrl(url) { window.open(url, "_blank"); },
 };

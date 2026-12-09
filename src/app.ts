@@ -7,10 +7,12 @@ import { api, isWindows, shortcutLocalId, type Api } from "./api";
 import { setBackground, setBackgroundArt } from "./background";
 import { GLYPHS, startInput, type Action, type PadKind } from "./input";
 import { applyTokens, THEMES, type Source, type Theme } from "./theme";
-import type { ConnectorStatus, Game, InputProfile, InputStatus } from "./types";
+import type { ConnectorStatus, Game, InputProfile, InputStatus, SteamWebStatus } from "./types";
 
 const ADD_ID = "__add_shortcut";
-type Overlay = null | "theme" | "details" | "add" | "controls";
+const STEAM_ID = "__steam_account";
+const isPseudo = (g: Game | null) => !!g && (g.id === ADD_ID || g.id === STEAM_ID);
+type Overlay = null | "theme" | "details" | "add" | "controls" | "steam";
 
 interface Row { label: string; items: Game[] }
 
@@ -30,6 +32,7 @@ const S = {
   profiles: [] as InputProfile[],
   /** Perfil de controle escolhido para cada jogo (id do jogo -> id do perfil). */
   gameProfiles: {} as Record<string, string>,
+  steamWeb: null as SteamWebStatus | null,
 };
 
 const profileName = (id: string) => S.profiles.find((p) => p.id === id)?.name ?? id;
@@ -51,6 +54,12 @@ function sourceGames(source: Source, limit?: number): Game[] {
   else if (source === "all") list = S.games;
   else list = S.games.filter((g) => g.connector === source.slice("connector:".length));
   list = limit ? list.slice(0, limit) : list;
+  if (source === "connector:steam" || (source === "notInstalled" && !S.steamWeb?.hasKey)) {
+    const label = S.steamWeb?.hasKey ? "Conta Steam" : "Ver biblioteca completa";
+    const card: Game = { id: STEAM_ID, connector: "steam", sourceLabel: "Steam", title: label, installed: true, art: {} };
+    // Sem conta conectada, o convite vem primeiro; depois, vira um atalho discreto no fim.
+    list = S.steamWeb?.hasKey ? [...list, card] : [card, ...list];
+  }
   if (source === "connector:shortcut") {
     list = [...list, { id: ADD_ID, connector: "shortcut", sourceLabel: "Atalho", title: "Adicionar atalho", installed: true, art: {} }];
   }
@@ -68,7 +77,8 @@ const focused = (): Game | null => S.rows[S.row]?.items[S.col] ?? null;
 
 async function refresh() {
   try {
-    const snap = await S.api.refresh();
+    const [snap, web] = await Promise.all([S.api.refresh(), S.api.steamWebStatus().catch(() => null)]);
+    S.steamWeb = web;
     const keep = focused()?.id;
     S.games = snap.games;
     S.connectors = snap.connectors;
@@ -125,7 +135,7 @@ const BLOCKS: Record<string, () => string> = {
   header: () => {
     const g = glyph();
     const tabs = theme().tabs;
-    const status = S.connectors.filter((c) => !c.ok).map((c) => `${c.label}: ${c.message}`).join(" · ");
+    const status = S.connectors.filter((c) => c.message).map((c) => `${c.label}: ${c.message}`).join(" · ");
     return `<header class="hd">
       <div class="brand">OmniGaming Hub</div>
       <nav class="tabs">${tabs.length > 1 ? `<kbd>${g.lb}</kbd>` : ""}${tabs
@@ -169,6 +179,9 @@ function card(g: Game, ri: number, ci: number): string {
   if (g.id === ADD_ID) {
     return `<button class="card add" data-r="${ri}" data-c="${ci}" aria-label="Adicionar atalho"><span class="plus">+</span><span class="label">Adicionar atalho</span></button>`;
   }
+  if (g.id === STEAM_ID) {
+    return `<button class="card add" data-r="${ri}" data-c="${ci}" aria-label="${esc(g.title)}"><span class="plus">${S.steamWeb?.hasKey ? "⚙" : "☁"}</span><span class="label">${esc(g.title)}</span></button>`;
+  }
   const kind = theme().layout.shelves.card;
   const art = kind === "portrait" ? g.art.portrait : g.art.landscape;
   return `<button class="card${g.installed ? "" : " ghost"}" data-r="${ri}" data-c="${ci}" aria-label="${esc(g.title)}" style="--h:${hue(g.id)}">
@@ -196,7 +209,7 @@ function update() {
   }
   updateHero();
   const g = focused();
-  setBackgroundArt(g && g.id !== ADD_ID ? (g.art.hero ?? g.art.landscape ? S.api.imageUrl((g.art.hero ?? g.art.landscape)!) : null) : null);
+  setBackgroundArt(g && !isPseudo(g) ? (g.art.hero ?? g.art.landscape ? S.api.imageUrl((g.art.hero ?? g.art.landscape)!) : null) : null);
 }
 
 // Imagens já carregadas (ou que falharam), para trocar sem piscar.
@@ -238,28 +251,30 @@ function updateHero() {
   const g = focused();
   const gl = glyph();
   const L = theme().layout.hero;
-  const isAdd = !g || g.id === ADD_ID;
+  const isAdd = !g || isPseudo(g);
+  const isSteam = g?.id === STEAM_ID;
   const token = ++heroToken;
 
   hero.classList.toggle("no-game", isAdd);
   q(".src").textContent = isAdd ? "" : g!.sourceLabel;
   q(".when").textContent = isAdd ? "" : [ago(g!.lastPlayed), hours(g!.playtimeMinutes)].filter(Boolean).join(" · ");
-  q("h1").textContent = !g ? "OmniGaming Hub" : g.title;
+  q("h1").textContent = !g ? "OmniGaming Hub" : isSteam ? "Biblioteca da Steam" : g.title;
   const desc = !g ? "Sua biblioteca aparece aqui."
+    : isSteam ? (S.steamWeb?.hasKey ? `Biblioteca da conta conectada: ${S.steamWeb.owned} jogos. Troque a chave ou desconecte aqui.` : "Mostre também os jogos que você tem na Steam mas não instalou. Precisa de uma chave gratuita da Steam Web API.")
     : isAdd ? "Coloque qualquer jogo ou emulador na sua biblioteca, mesmo fora de uma loja."
-    : g.installed ? ["Instalado", gb(g.sizeBytes)].filter(Boolean).join(" · ") : "Não instalado: a loja vai baixar ao jogar";
+    : g.installed ? ["Instalado", gb(g.sizeBytes)].filter(Boolean).join(" · ") : "Não instalado · aperte para instalar pela Steam";
   q(".desc").textContent = desc;
   q(".desc").hidden = !isAdd && !L.showDescription;
   q(".actions").hidden = !g;
   q(".primary kbd").textContent = gl.a;
   q(".second kbd").textContent = gl.y;
   q(".second").hidden = isAdd;
-  q(".lbl").textContent = isAdd ? "Adicionar" : S.tab === 0 && S.row === 0 && g!.lastPlayed ? "Continuar" : "Jogar";
+  q(".lbl").textContent = isSteam ? (S.steamWeb?.hasKey ? "Gerenciar" : "Conectar") : isAdd ? "Adicionar" : !g!.installed ? "Instalar" : S.tab === 0 && S.row === 0 && g!.lastPlayed ? "Continuar" : "Jogar";
 
   // arte
   const art = q(".hero-art");
   art.style.setProperty("--h", String(g ? hue(g.id) : 210));
-  q(".hero-art .fallback").textContent = g && !isAdd ? initials(g.title) : "+";
+  q(".hero-art .fallback").textContent = g && !isAdd ? initials(g.title) : isSteam ? "☁" : "+";
   const raw = isAdd ? null : L.art === "hero" ? g!.art.hero ?? g!.art.landscape : g!.art.landscape;
   const url = raw ? S.api.imageUrl(raw) : null;
   const layers = art.querySelectorAll<HTMLImageElement>("img.layer");
@@ -326,7 +341,7 @@ function renderOverlay() {
       <h2>${esc(g.title)}</h2>
       <dl>${lines.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
       <div class="col-actions">
-        <button class="btn primary nav" data-do="play">Jogar</button>
+        <button class="btn primary nav" data-do="play">${g.installed ? "Jogar" : "Instalar pela Steam"}</button>
         <button class="btn nav" data-do="cycle-profile">Controle neste jogo: ${esc(profileName(S.gameProfiles[g.id] ?? "off"))}</button>
         ${shortcutLocalId(g) ? `<button class="btn nav" data-do="remove">Remover atalho</button>` : ""}
         <button class="btn nav" data-do="close">Voltar</button>
@@ -351,6 +366,29 @@ function renderOverlay() {
     </div>`;
     o.querySelectorAll<HTMLElement>("[data-profile]").forEach((b) => (b.onclick = () => void S.api.inputSetProfile(b.dataset.profile!).then(pollControls)));
     void pollControls();
+  } else if (S.overlay === "steam") {
+    const w = S.steamWeb;
+    const acc = w?.accounts.find((a) => a.steamId === w.steamId);
+    o.innerHTML = `<form class="dialog narrow" role="dialog" aria-label="Biblioteca da Steam" id="steam-form">
+      <h2>Biblioteca da Steam</h2>
+      <p class="desc">Para mostrar também os jogos que você tem mas não instalou, o Hub consulta a Steam Web API com uma chave sua. É grátis e leva um minuto:</p>
+      <ol class="steps">
+        <li>Abra <b>steamcommunity.com/dev/apikey</b> e entre com a sua conta.</li>
+        <li>Em "Domain name" escreva qualquer coisa (ex.: <i>localhost</i>) e confirme.</li>
+        <li>Copie a chave e cole abaixo.</li>
+      </ol>
+      <button type="button" class="btn nav" data-do="open-apikey">Abrir a página da chave</button>
+      <label><span>Chave da Steam Web API${w?.hasKey ? " (já salva; cole outra para trocar)" : ""}</span><input class="nav" name="key" autocomplete="off" spellcheck="false" placeholder="32 letras e números"></label>
+      <label><span>Conta${acc ? `: <b>${esc(acc.name)}</b> (detectada neste PC)` : ""}</span><input class="nav" name="sid" autocomplete="off" placeholder="SteamID (opcional, 17 dígitos)" value="${esc(w?.steamId ?? "")}"></label>
+      ${w?.message ? `<p class="bad">⚠ ${esc(w.message)}</p>` : ""}
+      <p class="dim small">A chave fica só neste PC, no arquivo de configuração do Hub.</p>
+      <div class="row-actions">
+        <button type="submit" class="btn primary nav">Salvar</button>
+        ${w?.hasKey ? `<button type="button" class="btn nav" data-do="steam-disconnect">Desconectar</button>` : ""}
+        <button type="button" class="btn nav" data-do="close">Cancelar</button>
+      </div>
+    </form>`;
+    $<HTMLFormElement>("#steam-form").onsubmit = (e) => { e.preventDefault(); void saveSteam(); };
   } else if (S.overlay === "add") {
     o.innerHTML = `<form class="dialog narrow" role="dialog" aria-label="Adicionar atalho" id="add-form">
       <h2>Adicionar atalho</h2>
@@ -405,6 +443,13 @@ function closeOverlay() {
 async function overlayDo(what: string) {
   const g = focused();
   if (what === "close") closeOverlay();
+  else if (what === "open-apikey") void S.api.openUrl("https://steamcommunity.com/dev/apikey").catch(() => toast("Abra steamcommunity.com/dev/apikey no navegador"));
+  else if (what === "steam-disconnect") {
+    await S.api.steamWebConfigure(null, null);
+    closeOverlay();
+    toast("Biblioteca completa desconectada");
+    await refresh();
+  }
   else if (what === "cycle-profile" && g) {
     const ids = S.profiles.map((p) => p.id);
     const cur = ids.indexOf(S.gameProfiles[g.id] ?? "off");
@@ -433,6 +478,25 @@ async function overlayDo(what: string) {
       if (!title.value) title.value = path.split(/[\\/]/).pop()!.replace(/\.(exe|bat|lnk|url)$/i, "");
     }
   }
+}
+
+async function saveSteam() {
+  const f = $<HTMLFormElement>("#steam-form");
+  const v = (n: string) => (f.elements.namedItem(n) as HTMLInputElement).value.trim();
+  const key = v("key") || null;
+  if (!key && !S.steamWeb?.hasKey) { toast("Cole a chave da Steam Web API"); return; }
+  try {
+    // sem chave nova, mantém a atual: o núcleo só troca o SteamID
+    await S.api.steamWebConfigure(key ?? "__keep__", v("sid") || null);
+  } catch (e) {
+    toast(String(e));
+    return;
+  }
+  closeOverlay();
+  toast("Buscando sua biblioteca na Steam…");
+  await refresh();
+  const w = S.steamWeb;
+  toast(w?.message ? `Steam: ${w.message}` : `${w?.owned ?? 0} jogos da sua conta Steam`);
 }
 
 async function saveShortcut() {
@@ -501,6 +565,12 @@ async function pollControls() {
 
 async function play(g: Game) {
   if (g.id === ADD_ID) { openOverlay("add"); return; }
+  if (g.id === STEAM_ID) { openOverlay("steam"); return; }
+  if (!g.installed) {
+    toast(`Abrindo a instalação de ${g.title} na Steam…`);
+    try { await S.api.launch(g.id); } catch (e) { toast(`Não foi possível abrir: ${e}`); }
+    return;
+  }
   const prof = S.gameProfiles[g.id] ?? "off";
   toast(prof === "off" ? `Abrindo ${g.title}…` : `Abrindo ${g.title} · ${profileName(prof)}`);
   try {
@@ -570,7 +640,7 @@ function onAction(a: Action) {
       return;
     }
     case "a": if (g) play(g); return;
-    case "y": if (g && g.id !== ADD_ID) openOverlay("details"); return;
+    case "y": if (g && !isPseudo(g)) openOverlay("details"); return;
     case "menu": openOverlay("theme"); return;
     case "x": openOverlay("controls"); return;
     case "view": void refresh(); toast("Biblioteca atualizada"); return;

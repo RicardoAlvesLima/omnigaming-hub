@@ -10,6 +10,10 @@ e deixa você navegar e jogar sem tocar no teclado. Software livre, licença GPL
 - **Conector Steam**: lê os jogos instalados em todas as bibliotecas da Steam,
   com último acesso, tempo jogado, tamanho e capas (do cache local da Steam, ou
   do CDN quando não há cópia local). Não precisa de login nem chave de API.
+- **Biblioteca completa da Steam** (opcional): com uma chave gratuita da Steam Web API,
+  aparecem também os jogos da conta que não estão instalados, com o botão *Instalar*.
+  O SteamID é detectado do cliente Steam; a chave fica só no PC (`steam.json` na pasta de
+  configuração do Hub) e a lista fica em cache para funcionar offline.
 - **Atalhos manuais**: adicione qualquer executável (jogo sem loja, emulador,
   jogo antigo). Ficam em `%APPDATA%\io.github.ricardoalveslima.omnigaminghub\shortcuts.json`.
 - **Interface Vitrine** com navegação por controle (Xbox, DualSense, genéricos)

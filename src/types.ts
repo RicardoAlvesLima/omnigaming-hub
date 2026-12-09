@@ -54,3 +54,7 @@ export interface InputStatus {
   state: { lx: number; ly: number; rx: number; ry: number; lt: number; rt: number };
   error?: string | null;
 }
+
+// Espelha hub-core/src/connectors/steam_web.rs
+export interface SteamAccount { steamId: string; name: string; mostRecent: boolean }
+export interface SteamWebStatus { hasKey: boolean; steamId?: string | null; accounts: SteamAccount[]; owned: number; message?: string | null }

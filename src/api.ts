@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ponte com o núcleo em Rust. Fora do Tauri (npm run dev no navegador) usa dados de demonstração.
 
-import type { Game, InputProfile, InputStatus, NewShortcut, Snapshot } from "./types";
+import type { Game, InputProfile, InputStatus, NewShortcut, Snapshot, SteamWebStatus } from "./types";
 import { mockApi } from "./mock";
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
@@ -22,12 +22,16 @@ export interface Api {
   inputSelectPad(id: number): Promise<void>;
   inputRecheck(): Promise<void>;
   onReturnToHub(cb: () => void): void;
+  steamWebStatus(): Promise<SteamWebStatus | null>;
+  steamWebConfigure(apiKey: string | null, steamId: string | null): Promise<void>;
+  openUrl(url: string): Promise<void>;
 }
 
 async function tauriApi(): Promise<Api> {
   const { invoke, convertFileSrc } = await import("@tauri-apps/api/core");
   const { open } = await import("@tauri-apps/plugin-dialog");
   const { listen } = await import("@tauri-apps/api/event");
+  const { openUrl } = await import("@tauri-apps/plugin-opener");
   return {
     refresh: () => invoke<Snapshot>("library_refresh"),
     launch: (id) => invoke("game_launch", { id }),
@@ -48,6 +52,9 @@ async function tauriApi(): Promise<Api> {
     inputSelectPad: (id) => invoke("input_select_pad", { id }),
     inputRecheck: () => invoke("input_recheck"),
     onReturnToHub: (cb) => { void listen("return-to-hub", cb); },
+    steamWebStatus: () => invoke("steam_web_status"),
+    steamWebConfigure: (apiKey, steamId) => invoke("steam_web_configure", { apiKey, steamId }),
+    openUrl: (url) => openUrl(url),
   };
 }
 

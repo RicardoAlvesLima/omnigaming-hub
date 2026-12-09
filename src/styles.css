@@ -160,6 +160,10 @@ form.dialog input:focus { border-color: var(--acc); outline: none; }
 .drivers .ok { color: var(--body); }
 .drivers .bad { color: var(--acc); }
 
+.steps { margin: 0; padding-left: 26px; font-size: 19px; line-height: 1.6; color: var(--body); }
+.dialog .bad { color: var(--acc); margin: 0; font-size: 18px; }
+.dialog .small { font-size: 16px; margin: 0; }
+
 #toast { position: fixed; left: 50%; top: 104px; z-index: 20; transform: translate(-50%, -20px); padding: 14px 28px; border-radius: 14px;
   background: var(--acc); color: var(--onacc); font-size: 21px; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity 200ms, transform 200ms; }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }

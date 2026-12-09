@@ -41,8 +41,9 @@ impl Library {
 
     /// Conectores da v1: Steam detectada no sistema e atalhos em `config_dir`.
     pub fn with_defaults(config_dir: impl Into<PathBuf>) -> (Self, Arc<SteamConnector>, Arc<ShortcutsConnector>) {
-        let steam = Arc::new(SteamConnector::detect());
-        let shortcuts = Arc::new(ShortcutsConnector::new(config_dir.into().join("shortcuts.json")));
+        let config_dir = config_dir.into();
+        let steam = Arc::new(SteamConnector::detect_with_web(&config_dir));
+        let shortcuts = Arc::new(ShortcutsConnector::new(config_dir.join("shortcuts.json")));
         let lib = Self::new(vec![steam.clone(), shortcuts.clone()]);
         (lib, steam, shortcuts)
     }
@@ -58,7 +59,7 @@ impl Library {
                         label: c.label().into(),
                         ok: true,
                         games: found.len(),
-                        message: None,
+                        message: c.notice(),
                     });
                     games.extend(found);
                 }

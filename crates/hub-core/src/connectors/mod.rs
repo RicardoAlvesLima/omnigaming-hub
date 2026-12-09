@@ -2,3 +2,4 @@
 
 pub mod shortcuts;
 pub mod steam;
+pub mod steam_web;

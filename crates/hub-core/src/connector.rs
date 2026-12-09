@@ -25,4 +25,8 @@ pub trait Connector: Send + Sync {
     fn label(&self) -> &'static str;
     /// Lê a biblioteca. Deve ser rápido e não precisa de rede.
     fn scan(&self) -> Result<Vec<Game>, ConnectorError>;
+    /// Aviso para a interface depois do `scan` (ex.: "sem internet, usando cache").
+    fn notice(&self) -> Option<String> {
+        None
+    }
 }

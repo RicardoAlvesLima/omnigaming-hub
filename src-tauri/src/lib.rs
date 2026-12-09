@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hub_core::connectors::shortcuts::{NewShortcut, Shortcut, ShortcutsConnector};
+use hub_core::connectors::steam::SteamConnector;
+use hub_core::connectors::steam_web::WebStatus;
 use hub_core::library::Snapshot;
 use hub_core::{launch, Library};
 use hub_input::service::{InputService, Status as InputStatus};
@@ -14,7 +16,8 @@ use hub_input::{builtin_profiles, Profile};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 struct Hub {
-    library: Library,
+    library: Arc<Library>,
+    steam: Arc<SteamConnector>,
     shortcuts: Arc<ShortcutsConnector>,
     config_dir: PathBuf,
     input: InputService,
@@ -23,7 +26,19 @@ struct Hub {
 /// Lê de novo todos os conectores e devolve jogos + situação de cada conector.
 #[tauri::command]
 async fn library_refresh(hub: State<'_, Hub>) -> Result<Snapshot, String> {
-    Ok(hub.library.refresh())
+    // A biblioteca completa da Steam vai à internet: fora da thread da interface.
+    let lib = hub.library.clone();
+    tauri::async_runtime::spawn_blocking(move || lib.refresh()).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn steam_web_status(hub: State<'_, Hub>) -> Option<WebStatus> {
+    hub.steam.web_status()
+}
+
+#[tauri::command]
+fn steam_web_configure(hub: State<'_, Hub>, api_key: Option<String>, steam_id: Option<String>) -> Result<(), String> {
+    hub.steam.web().ok_or("Steam não disponível")?.configure(api_key, steam_id)
 }
 
 #[tauri::command]
@@ -109,6 +124,7 @@ fn bring_to_front(app: &AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             std::fs::create_dir_all(&config_dir)?;
@@ -124,7 +140,7 @@ pub fn run() {
                 let h = handle.clone();
                 let _ = handle.run_on_main_thread(move || bring_to_front(&h));
             });
-            app.manage(Hub { library, shortcuts, config_dir, input });
+            app.manage(Hub { library: Arc::new(library), steam, shortcuts, config_dir, input });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -138,7 +154,9 @@ pub fn run() {
             input_status,
             input_set_profile,
             input_select_pad,
-            input_recheck
+            input_recheck,
+            steam_web_status,
+            steam_web_configure
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o OmniGaming Hub");
