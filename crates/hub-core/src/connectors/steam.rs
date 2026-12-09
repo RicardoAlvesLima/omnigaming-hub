@@ -149,6 +149,7 @@ fn merge_owned(games: &mut Vec<Game>, owned: Vec<super::steam_web::OwnedGame>, r
             size_bytes: None,
             last_played: last,
             playtime_minutes: minutes,
+            subscription: None,
             art: art_for(root, &appid),
             launch: LaunchSpec::Uri { uri: format!("steam://install/{appid}") },
         });
@@ -201,6 +202,7 @@ impl SteamConnector {
                     size_bytes: field("SizeOnDisk").and_then(|s| s.parse().ok()),
                     last_played,
                     playtime_minutes: act.and_then(|a| a.1),
+                    subscription: None,
                     art: art_for(root, appid),
                     launch: LaunchSpec::Uri { uri: format!("steam://rungameid/{appid}") },
                 });
@@ -437,7 +439,7 @@ mod tests {
         assert!(games.is_empty());
         games.push(Game {
             id: "steam:620".into(), connector: "steam".into(), source_label: "Steam".into(), title: "Portal 2".into(),
-            installed: true, size_bytes: None, last_played: None, playtime_minutes: None, art: Art::default(),
+            installed: true, size_bytes: None, last_played: None, playtime_minutes: None, subscription: None, art: Art::default(),
             launch: LaunchSpec::Uri { uri: "steam://rungameid/620".into() },
         });
         let owned = vec![

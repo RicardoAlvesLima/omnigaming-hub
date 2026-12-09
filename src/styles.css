@@ -316,3 +316,4 @@ body[data-focus="glow"] .card:focus { box-shadow: 0 0 36px 6px color-mix(in srgb
 body[data-focus="scale"] .pv-card.on { transform: scale(1.14); }
 body[data-focus="lift"] .pv-card.on { transform: translateY(-5px); box-shadow: 0 8px 12px rgba(0,0,0,.5); }
 body[data-focus="glow"] .pv-card.on { box-shadow: 0 0 16px 3px color-mix(in srgb, var(--acc) 60%, transparent); }
+.steps .code { font-family: var(--font-display); letter-spacing: .12em; color: var(--acc); }

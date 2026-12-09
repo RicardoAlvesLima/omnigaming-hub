@@ -6,7 +6,7 @@ use std::process::Command;
 use crate::model::LaunchSpec;
 
 /// Esquemas de URI que o Hub aceita abrir. Novos conectores acrescentam aqui.
-const ALLOWED_SCHEMES: &[&str] = &["steam://"];
+const ALLOWED_SCHEMES: &[&str] = &["steam://", "ms-windows-store://", "shell:AppsFolder\\"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {

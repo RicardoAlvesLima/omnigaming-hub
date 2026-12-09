@@ -18,6 +18,9 @@ pub struct Game {
     /// Último acesso, em segundos Unix.
     pub last_played: Option<i64>,
     pub playtime_minutes: Option<u64>,
+    /// Assinatura que dá acesso ao jogo, quando há (ex.: "Game Pass").
+    #[serde(default)]
+    pub subscription: Option<String>,
     pub art: Art,
     pub launch: LaunchSpec,
 }

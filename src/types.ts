@@ -21,6 +21,7 @@ export interface Game {
   sizeBytes?: number | null;
   lastPlayed?: number | null;
   playtimeMinutes?: number | null;
+  subscription?: string | null;
   art: Art;
 }
 
@@ -64,3 +65,8 @@ export interface SteamAccount { steamId: string; name: string; mostRecent: boole
 export interface SteamWebStatus { hasKey: boolean; loggedIn: boolean; accountName?: string | null; steamId?: string | null; accounts: SteamAccount[]; owned: number; message?: string | null }
 export interface QrStart { svg: string; intervalMs: number }
 export interface QrPoll { state: "waiting" | "done"; scanned: boolean; svg?: string | null; account?: string | null }
+
+// Espelha hub-core/src/connectors/xbox_web.rs
+export interface XboxStatus { loggedIn: boolean; gamertag?: string | null; owned: number; catalog: number; message?: string | null }
+export interface DeviceStart { userCode: string; url: string; svg: string; intervalMs: number }
+export interface DevicePoll { state: "waiting" | "done"; gamertag?: string | null }

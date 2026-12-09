@@ -2,7 +2,7 @@
 // Dados de demonstração para rodar a interface no navegador, sem Tauri.
 
 import type { Api } from "./api";
-import type { Game, InputStatus, Snapshot, SteamWebStatus } from "./types";
+import type { Game, InputStatus, Snapshot, SteamWebStatus, XboxStatus } from "./types";
 
 const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
@@ -32,6 +32,15 @@ let profile = "off";
 let steamKey = false;
 let loggedIn = false;
 let qrPolls = 0;
+let xboxIn = false;
+let xboxPolls = 0;
+const xbox = (pfn: string, title: string, installed: boolean, pass = true): Game => ({
+  id: `xbox:${pfn}`, connector: "xbox", sourceLabel: "Xbox", title, installed, subscription: pass ? "Game Pass" : null,
+  lastPlayed: installed ? now - 3 * DAY : null, playtimeMinutes: installed ? 410 : null, art: {},
+});
+const addXbox = () => {
+  games.push(xbox("demo.forza_1", "Forza Horizon 5", true), xbox("demo.halo_1", "Halo Infinite", false), xbox("demo.sea_1", "Sea of Thieves", false), xbox("demo.aoe_1", "Age of Empires IV", false));
+};
 const addOwned = () => {
   for (const [id, t] of [[1245620, "ELDEN RING NIGHTREIGN"], [1174180, "Red Dead Redemption 2"], [271590, "Grand Theft Auto V"]] as const) {
     const g = steam(id, t);
@@ -60,6 +69,7 @@ export const mockApi: Api = {
       games: [...games].sort((a, b) => a.title.localeCompare(b.title)),
       connectors: [
         { id: "steam", label: "Steam", ok: true, games: games.filter((g) => g.connector === "steam").length },
+        { id: "xbox", label: "Xbox", ok: true, games: games.filter((g) => g.connector === "xbox").length },
         { id: "shortcut", label: "Atalho", ok: true, games: games.filter((g) => g.connector === "shortcut").length },
       ],
     };
@@ -126,5 +136,15 @@ export const mockApi: Api = {
   },
   async steamQrCancel() {},
   async steamLogout() { loggedIn = false; games = games.filter((g) => g.installed); if (steamKey) addOwned(); },
+  async xboxStatus(): Promise<XboxStatus> {
+    return { loggedIn: xboxIn, gamertag: xboxIn ? "Ricardo" : null, owned: xboxIn ? 1 : 0, catalog: xboxIn ? 3 : 0 };
+  },
+  async xboxLoginStart() { xboxPolls = 0; return { userCode: "H7K2QX9P", url: "https://www.microsoft.com/link", svg: fakeQr(), intervalMs: 1500 }; },
+  async xboxLoginPoll() {
+    if (++xboxPolls >= 3) { xboxIn = true; games = games.filter((g) => g.connector !== "xbox"); addXbox(); return { state: "done", gamertag: "Ricardo" }; }
+    return { state: "waiting" };
+  },
+  async xboxLoginCancel() {},
+  async xboxLogout() { xboxIn = false; games = games.filter((g) => g.connector !== "xbox"); },
   async openUrl(url) { window.open(url, "_blank"); },
 };

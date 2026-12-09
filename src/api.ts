@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ponte com o núcleo em Rust. Fora do Tauri (npm run dev no navegador) usa dados de demonstração.
 
-import type { LibInfo, Game, InputProfile, InstallProgress, InputStatus, NewShortcut, QrPoll, QrStart, Snapshot, SteamWebStatus } from "./types";
+import type { DevicePoll, DeviceStart, XboxStatus, LibInfo, Game, InputProfile, InstallProgress, InputStatus, NewShortcut, QrPoll, QrStart, Snapshot, SteamWebStatus } from "./types";
 import { mockApi } from "./mock";
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
@@ -32,6 +32,11 @@ export interface Api {
   steamQrPoll(): Promise<QrPoll>;
   steamQrCancel(): Promise<void>;
   steamLogout(): Promise<void>;
+  xboxStatus(): Promise<XboxStatus | null>;
+  xboxLoginStart(): Promise<DeviceStart>;
+  xboxLoginPoll(): Promise<DevicePoll>;
+  xboxLoginCancel(): Promise<void>;
+  xboxLogout(): Promise<void>;
 }
 
 async function tauriApi(): Promise<Api> {
@@ -69,6 +74,11 @@ async function tauriApi(): Promise<Api> {
     steamQrPoll: () => invoke("steam_qr_poll"),
     steamQrCancel: () => invoke("steam_qr_cancel"),
     steamLogout: () => invoke("steam_logout"),
+    xboxStatus: () => invoke("xbox_status"),
+    xboxLoginStart: () => invoke("xbox_login_start"),
+    xboxLoginPoll: () => invoke("xbox_login_poll"),
+    xboxLoginCancel: () => invoke("xbox_login_cancel"),
+    xboxLogout: () => invoke("xbox_logout"),
   };
 }
 

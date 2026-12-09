@@ -8,6 +8,7 @@ use serde::Serialize;
 use crate::connector::Connector;
 use crate::connectors::shortcuts::ShortcutsConnector;
 use crate::connectors::steam::SteamConnector;
+use crate::connectors::xbox::XboxConnector;
 use crate::model::Game;
 
 /// Situação de cada conector na última leitura, para a interface mostrar.
@@ -39,13 +40,16 @@ impl Library {
         Self { connectors, cache: RwLock::new(vec![]) }
     }
 
-    /// Conectores da v1: Steam detectada no sistema e atalhos em `config_dir`.
-    pub fn with_defaults(config_dir: impl Into<PathBuf>) -> (Self, Arc<SteamConnector>, Arc<ShortcutsConnector>) {
+    /// Conectores da v1: Steam detectada no sistema, Xbox/Game Pass e atalhos em `config_dir`.
+    pub fn with_defaults(
+        config_dir: impl Into<PathBuf>,
+    ) -> (Self, Arc<SteamConnector>, Arc<XboxConnector>, Arc<ShortcutsConnector>) {
         let config_dir = config_dir.into();
         let steam = Arc::new(SteamConnector::detect_with_web(&config_dir));
         let shortcuts = Arc::new(ShortcutsConnector::new(config_dir.join("shortcuts.json")));
-        let lib = Self::new(vec![steam.clone(), shortcuts.clone()]);
-        (lib, steam, shortcuts)
+        let xbox = Arc::new(XboxConnector::new(&config_dir));
+        let lib = Self::new(vec![steam.clone(), xbox.clone(), shortcuts.clone()]);
+        (lib, steam, xbox, shortcuts)
     }
 
     pub fn refresh(&self) -> Snapshot {
@@ -106,6 +110,7 @@ mod tests {
                         size_bytes: None,
                         last_played: None,
                         playtime_minutes: None,
+                        subscription: None,
                         art: Art::default(),
                         launch: LaunchSpec::Uri { uri: "steam://x".into() },
                     })
