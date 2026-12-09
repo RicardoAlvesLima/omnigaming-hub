@@ -52,6 +52,8 @@ const PROFILES = [
   { id: "kbm-platform", name: "Teclado: plataforma 2D", description: "Direcional e analógico = setas, A = espaço." },
 ];
 
+const mockInstall: Record<string, number> = {};
+
 export const mockApi: Api = {
   async refresh(): Promise<Snapshot> {
     return {
@@ -65,6 +67,14 @@ export const mockApi: Api = {
   async launch(id) {
     const g = games.find((x) => x.id === id);
     if (g) g.lastPlayed = Math.floor(Date.now() / 1000);
+  },
+  async install(id) { mockInstall[id] = 0; },
+  async installProgress(id) {
+    const t = (mockInstall[id] ?? 0) + 1;
+    mockInstall[id] = t;
+    const done = t >= 6;
+    if (done) { const g = games.find((x) => x.id === id); if (g) g.installed = true; }
+    return { started: t > 1, installed: done, bytes_done: Math.min(t, 5) * 2e9, bytes_total: 10e9 };
   },
   async addShortcut(s) {
     games.push({ id: `shortcut:demo${++n}`, connector: "shortcut", sourceLabel: "Atalho", title: s.title, installed: true, art: s.art ?? {} });

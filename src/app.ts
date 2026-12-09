@@ -20,6 +20,7 @@ const S = {
   api: null as unknown as Api,
   games: [] as Game[],
   connectors: [] as ConnectorStatus[],
+  installs: {} as Record<string, { pct: number | null; since: number }>,
   themeIdx: 0,
   accentIdx: 0,
   tab: 0,
@@ -187,11 +188,12 @@ function card(g: Game, ri: number, ci: number): string {
   }
   const kind = theme().layout.shelves.card;
   const art = kind === "portrait" ? g.art.portrait : g.art.landscape;
-  return `<button class="card${g.installed ? "" : " ghost"}" data-r="${ri}" data-c="${ci}" aria-label="${esc(g.title)}" style="--h:${hue(g.id)}">
+  return `<button class="card${g.installed ? "" : " ghost"}" data-id="${esc(g.id)}" data-r="${ri}" data-c="${ci}" aria-label="${esc(g.title)}" style="--h:${hue(g.id)}">
     <span class="fallback">${esc(initials(g.title))}</span>
     ${img(art, "art")}
     <span class="badge">${esc(g.sourceLabel)}</span>
     <span class="label">${esc(g.title)}</span>
+    ${S.installs[g.id] ? `<span class="prog"><i style="width:${S.installs[g.id].pct ?? 0}%"></i></span>` : ""}
   </button>`;
 }
 
@@ -265,7 +267,8 @@ function updateHero() {
   const desc = !g ? "Sua biblioteca aparece aqui."
     : isSteam ? (steamConnected() ? `Biblioteca da conta conectada: ${S.steamWeb?.owned ?? 0} jogos. Gerencie ou desconecte aqui.` : "Mostre também os jogos que você tem na Steam mas não instalou. Entre com o QR code do app da Steam ou use uma chave da Web API.")
     : isAdd ? "Coloque qualquer jogo ou emulador na sua biblioteca, mesmo fora de uma loja."
-    : g.installed ? ["Instalado", gb(g.sizeBytes)].filter(Boolean).join(" · ") : "Não instalado · aperte para instalar pela Steam";
+    : g.installed ? ["Instalado", gb(g.sizeBytes)].filter(Boolean).join(" · ")
+      : S.installs[g.id] ? installText(g.id) : "Não instalado · aperte para instalar";
   q(".desc").textContent = desc;
   q(".desc").hidden = !isAdd && !L.showDescription;
   q(".actions").hidden = !g;
@@ -344,7 +347,7 @@ function renderOverlay() {
       <h2>${esc(g.title)}</h2>
       <dl>${lines.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
       <div class="col-actions">
-        <button class="btn primary nav" data-do="play">${g.installed ? "Jogar" : "Instalar pela Steam"}</button>
+        <button class="btn primary nav" data-do="play">${g.installed ? "Jogar" : "Instalar"}</button>
         <button class="btn nav" data-do="cycle-profile">Controle neste jogo: ${esc(profileName(S.gameProfiles[g.id] ?? "off"))}</button>
         ${shortcutLocalId(g) ? `<button class="btn nav" data-do="remove">Remover atalho</button>` : ""}
         <button class="btn nav" data-do="close">Voltar</button>
@@ -650,8 +653,14 @@ async function play(g: Game) {
   if (g.id === ADD_ID) { openOverlay("add"); return; }
   if (g.id === STEAM_ID) { openOverlay("steam"); return; }
   if (!g.installed) {
-    toast(`Abrindo a instalação de ${g.title} na Steam…`);
-    try { await S.api.launch(g.id); } catch (e) { toast(`Não foi possível abrir: ${e}`); }
+    if (S.installs[g.id]) { toast(installText(g.id)); return; }
+    toast(`Pedindo a instalação de ${g.title} à Steam…`);
+    try {
+      await S.api.install(g.id);
+      S.installs[g.id] = { pct: null, since: Date.now() };
+      render();
+      pollInstalls();
+    } catch (e) { toast(`Não foi possível instalar: ${e}`); }
     return;
   }
   const prof = S.gameProfiles[g.id] ?? "off";
@@ -662,6 +671,36 @@ async function play(g: Game) {
   } catch (e) {
     toast(`Não foi possível abrir: ${e}`);
   }
+}
+
+function installText(id: string): string {
+  const p = S.installs[id]?.pct;
+  return p == null ? "Aguardando a Steam iniciar o download…" : `Baixando… ${p}%`;
+}
+
+let installTimer = 0;
+async function pollInstalls() {
+  window.clearTimeout(installTimer);
+  const ids = Object.keys(S.installs);
+  if (!ids.length) return;
+  let finished = false;
+  for (const id of ids) {
+    const p = await S.api.installProgress(id).catch(() => null);
+    const title = S.games.find((g) => g.id === id)?.title ?? "Jogo";
+    if (p?.installed) {
+      delete S.installs[id]; finished = true;
+      toast(`${title} instalado!`);
+    } else if (p?.started) {
+      S.installs[id].pct = p.bytes_total ? Math.min(99, Math.floor((p.bytes_done / p.bytes_total) * 100)) : 0;
+      const bar = document.querySelector<HTMLElement>(`.card[data-id="${CSS.escape(id)}"] .prog i`);
+      if (bar) bar.style.width = `${S.installs[id].pct}%`;
+    } else if (Date.now() - S.installs[id].since > 120_000) {
+      delete S.installs[id]; finished = true;
+      toast(`A Steam não começou a instalar ${title}. Confirme a janela dela, se ela abriu.`);
+    }
+  }
+  if (finished) await refresh(); else update();
+  installTimer = window.setTimeout(pollInstalls, 2000);
 }
 
 function pickTheme(i: number) {

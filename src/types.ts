@@ -8,6 +8,8 @@ export interface Art {
   logo?: string | null;
 }
 
+export interface InstallProgress { started: boolean; installed: boolean; bytes_done: number; bytes_total: number }
+
 export interface Game {
   id: string;
   connector: string;

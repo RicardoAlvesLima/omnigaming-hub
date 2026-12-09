@@ -20,6 +20,10 @@ e deixa você navegar e jogar sem tocar no teclado. Software livre, licença GPL
   aparecem também os jogos da conta que não estão instalados, com o botão *Instalar*.
   O SteamID é detectado do cliente Steam; a chave fica só no PC (`steam.json` na pasta de
   configuração do Hub) e a lista fica em cache para funcionar offline.
+- **Instalar pelo Hub**: nos jogos não instalados, *Instalar* pede o download à Steam
+  (iniciada em segundo plano, `-silent`) e o Hub mostra o progresso no cartão, lendo o
+  `appmanifest` da Steam. A Steam ainda pode mostrar a própria confirmação de instalação
+  (espaço em disco, pasta); isso não dá para eliminar.
 - **Atalhos manuais**: adicione qualquer executável (jogo sem loja, emulador,
   jogo antigo). Ficam em `%APPDATA%\io.github.ricardoalveslima.omnigaminghub\shortcuts.json`.
 - **Interface Vitrine** com navegação por controle (Xbox, DualSense, genéricos)

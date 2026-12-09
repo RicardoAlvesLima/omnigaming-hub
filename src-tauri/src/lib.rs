@@ -83,6 +83,22 @@ async fn game_launch(hub: State<'_, Hub>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn game_install(hub: State<'_, Hub>, id: String) -> Result<(), String> {
+    let appid = id.strip_prefix("steam:").ok_or("só jogos da Steam")?;
+    if hub.steam.install(appid).is_ok() {
+        return Ok(());
+    }
+    // Sem o executável da Steam à vista, usa o caminho normal (abre a Steam).
+    let game = hub.library.find(&id).ok_or_else(|| format!("jogo não encontrado: {id}"))?;
+    launch::launch(&game.launch).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn game_install_progress(hub: State<'_, Hub>, id: String) -> Option<hub_core::connectors::steam::InstallProgress> {
+    id.strip_prefix("steam:").map(|a| hub.steam.install_progress(a))
+}
+
+#[tauri::command]
 async fn shortcut_add(hub: State<'_, Hub>, shortcut: NewShortcut) -> Result<Shortcut, String> {
     hub.shortcuts.add(shortcut).map_err(|e| e.to_string())
 }
@@ -176,6 +192,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             library_refresh,
             game_launch,
+            game_install,
+            game_install_progress,
             shortcut_add,
             shortcut_remove,
             settings_load,

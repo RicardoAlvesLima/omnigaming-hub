@@ -308,6 +308,55 @@ fn find_steam_root() -> Option<PathBuf> {
     Some(home.join("Library/Application Support/Steam")).filter(|p| p.is_dir())
 }
 
+
+/// Andamento de uma instalação lido do `appmanifest` da Steam.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct InstallProgress {
+    /// O manifesto já existe (a Steam aceitou o pedido).
+    pub started: bool,
+    pub installed: bool,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+}
+
+impl SteamConnector {
+    /// Pede a instalação à Steam, iniciando-a em segundo plano (`-silent`) quando
+    /// possível, para não trazer a janela dela à frente.
+    pub fn install(&self, appid: &str) -> std::io::Result<()> {
+        if !appid.chars().all(|c| c.is_ascii_digit()) || appid.is_empty() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "appid inválido"));
+        }
+        let uri = format!("steam://install/{appid}");
+        let exe = self.root.as_ref().and_then(|r| {
+            let e = if cfg!(windows) { r.join("steam.exe") } else { r.join("steam.sh") };
+            e.is_file().then_some(e)
+        });
+        match exe {
+            Some(e) => std::process::Command::new(e).arg("-silent").arg(uri).spawn().map(|_| ()),
+            None => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "Steam não encontrada")),
+        }
+    }
+
+    /// Lê o progresso do download de `appid` nas bibliotecas locais.
+    pub fn install_progress(&self, appid: &str) -> InstallProgress {
+        let mut out = InstallProgress { started: false, installed: false, bytes_done: 0, bytes_total: 0 };
+        let Some(root) = self.root.as_deref() else { return out };
+        for lib in self.library_folders(root) {
+            let path = lib.join("steamapps").join(format!("appmanifest_{appid}.acf"));
+            let Ok(text) = fs::read_to_string(path) else { continue };
+            let Ok(v) = vdf::parse(&text) else { continue };
+            let Some(app) = v.get_path(&["AppState"]) else { continue };
+            let num = |k: &str| app.get_path(&[k]).and_then(Value::as_str).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+            out.started = true;
+            out.installed = num("StateFlags") & 4 != 0;
+            out.bytes_done = num("BytesDownloaded");
+            out.bytes_total = num("BytesToDownload");
+            break;
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,5 +449,22 @@ mod tests {
     fn missing_steam_is_not_found() {
         let err = SteamConnector::at("/caminho/que/nao/existe").scan().unwrap_err();
         assert!(matches!(err, ConnectorError::NotFound(_)));
+    }
+
+    #[test]
+    fn install_progress_reads_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let apps = dir.path().join("steamapps");
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::write(
+            apps.join("appmanifest_10.acf"),
+            r#""AppState" { "appid" "10" "StateFlags" "1026" "BytesToDownload" "200" "BytesDownloaded" "50" }"#,
+        ).unwrap();
+        let c = SteamConnector::at(dir.path());
+        let p = c.install_progress("10");
+        assert!(p.started && !p.installed);
+        assert_eq!((p.bytes_done, p.bytes_total), (50, 200));
+        assert!(!c.install_progress("11").started);
+        assert!(c.install("1;rm").is_err());
     }
 }

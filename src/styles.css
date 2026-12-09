@@ -177,3 +177,7 @@ form.dialog input:focus { border-color: var(--acc); outline: none; }
 @keyframes fadeIn { from { opacity: 0; } }
 @keyframes pop { from { transform: scale(0.96); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+.card .prog { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(0,0,0,.5); }
+.card .prog i { display: block; height: 100%; background: var(--accent, #ffc843); transition: width .6s; }
+.card:has(.prog) .art { filter: none; }

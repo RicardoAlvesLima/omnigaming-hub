@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ponte com o núcleo em Rust. Fora do Tauri (npm run dev no navegador) usa dados de demonstração.
 
-import type { Game, InputProfile, InputStatus, NewShortcut, QrPoll, QrStart, Snapshot, SteamWebStatus } from "./types";
+import type { Game, InputProfile, InstallProgress, InputStatus, NewShortcut, QrPoll, QrStart, Snapshot, SteamWebStatus } from "./types";
 import { mockApi } from "./mock";
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
@@ -10,6 +10,8 @@ export const isWindows = /Windows/i.test(navigator.userAgent);
 export interface Api {
   refresh(): Promise<Snapshot>;
   launch(id: string): Promise<void>;
+  install(id: string): Promise<void>;
+  installProgress(id: string): Promise<InstallProgress | null>;
   addShortcut(s: NewShortcut): Promise<void>;
   removeShortcut(id: string): Promise<void>;
   loadSettings(): Promise<Record<string, unknown>>;
@@ -39,6 +41,8 @@ async function tauriApi(): Promise<Api> {
   return {
     refresh: () => invoke<Snapshot>("library_refresh"),
     launch: (id) => invoke("game_launch", { id }),
+    install: (id) => invoke("game_install", { id }),
+    installProgress: (id) => invoke("game_install_progress", { id }),
     addShortcut: async (shortcut) => { await invoke("shortcut_add", { shortcut }); },
     removeShortcut: async (id) => { await invoke("shortcut_remove", { id }); },
     loadSettings: () => invoke("settings_load"),
