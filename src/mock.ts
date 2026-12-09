@@ -30,6 +30,20 @@ let games: Game[] = [
 let n = 0;
 let profile = "off";
 let steamKey = false;
+let loggedIn = false;
+let qrPolls = 0;
+const addOwned = () => {
+  for (const [id, t] of [[1245620, "ELDEN RING NIGHTREIGN"], [1174180, "Red Dead Redemption 2"], [271590, "Grand Theft Auto V"]] as const) {
+    const g = steam(id, t);
+    g.installed = false;
+    games.push(g);
+  }
+};
+const fakeQr = () => {
+  let r = "";
+  for (let y = 0; y < 21; y++) for (let x = 0; x < 21; x++) if ((x * 7 + y * 13 + x * y) % 3 === 0 || (x < 7 && y < 7)) r += `<rect x="${x + 2}" y="${y + 2}" width="1" height="1"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25" shape-rendering="crispEdges"><rect width="25" height="25" fill="#fff"/><g fill="#000">${r}</g></svg>`;
+};
 const PROFILES = [
   { id: "off", name: "Desligado", description: "O jogo recebe o controle como ele é." },
   { id: "xinput", name: "Controle Xbox virtual", description: "Para jogos que só aceitam controle de Xbox (XInput)." },
@@ -84,18 +98,20 @@ export const mockApi: Api = {
   async inputRecheck() {},
   onReturnToHub() {},
   async steamWebStatus(): Promise<SteamWebStatus> {
-    return { hasKey: steamKey, steamId: "76561198000000001", accounts: [{ steamId: "76561198000000001", name: "Ricardo", mostRecent: true }], owned: steamKey ? 3 : 0 };
+    return { hasKey: steamKey, loggedIn, accountName: loggedIn ? "ricardo" : null, steamId: "76561198000000001", accounts: [{ steamId: "76561198000000001", name: "Ricardo", mostRecent: true }], owned: steamKey ? 3 : 0 };
   },
   async steamWebConfigure(apiKey) {
     steamKey = !!apiKey;
     games = games.filter((g) => g.installed);
-    if (steamKey) {
-      for (const [id, t] of [[1245620, "ELDEN RING NIGHTREIGN"], [1174180, "Red Dead Redemption 2"], [271590, "Grand Theft Auto V"]] as const) {
-        const g = steam(id, t);
-        g.installed = false;
-        games.push(g);
-      }
-    }
+    if (steamKey || loggedIn) addOwned();
   },
+  async steamQrStart() { qrPolls = 0; return { svg: fakeQr(), intervalMs: 1500 }; },
+  async steamQrPoll() {
+    qrPolls++;
+    if (qrPolls >= 4) { loggedIn = true; games = games.filter((g) => g.installed); addOwned(); return { state: "done", scanned: true, account: "ricardo" }; }
+    return { state: "waiting", scanned: qrPolls >= 2 };
+  },
+  async steamQrCancel() {},
+  async steamLogout() { loggedIn = false; games = games.filter((g) => g.installed); if (steamKey) addOwned(); },
   async openUrl(url) { window.open(url, "_blank"); },
 };

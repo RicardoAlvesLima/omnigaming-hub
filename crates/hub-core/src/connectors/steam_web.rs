@@ -6,13 +6,16 @@
 //! de `config/loginusers.vdf`. A resposta fica em cache para o Hub funcionar offline.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::vdf::{self, Value};
+
+use super::steam_auth::{self, Poll, QrChallenge};
 
 const API: &str = "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/";
 
@@ -36,6 +39,35 @@ pub struct WebConfig {
     pub steam_id: Option<String>,
 }
 
+/// Login por QR code salvo neste PC.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthState {
+    refresh_token: String,
+    steam_id: String,
+    account_name: String,
+}
+
+/// Resposta do início do login por QR.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QrStart {
+    pub svg: String,
+    pub interval_ms: u64,
+}
+
+/// Resposta de cada consulta do login por QR.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QrPoll {
+    /// "waiting" ou "done"
+    pub state: &'static str,
+    pub scanned: bool,
+    /// QR novo, quando o anterior expirou.
+    pub svg: Option<String>,
+    pub account: Option<String>,
+}
+
 /// Conta encontrada no cliente Steam deste PC.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +82,8 @@ pub struct LocalAccount {
 #[serde(rename_all = "camelCase")]
 pub struct WebStatus {
     pub has_key: bool,
+    pub logged_in: bool,
+    pub account_name: Option<String>,
     pub steam_id: Option<String>,
     pub accounts: Vec<LocalAccount>,
     pub owned: usize,
@@ -58,8 +92,11 @@ pub struct WebStatus {
 
 pub struct SteamWeb {
     config_path: PathBuf,
+    auth_path: PathBuf,
     cache_path: PathBuf,
     config: RwLock<WebConfig>,
+    auth: RwLock<Option<AuthState>>,
+    qr: Mutex<Option<QrChallenge>>,
     last: RwLock<(usize, Option<String>)>,
 }
 
@@ -114,10 +151,15 @@ impl SteamWeb {
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
+        let auth_path = config_dir.join("steam-login.json");
+        let auth = fs::read_to_string(&auth_path).ok().and_then(|t| serde_json::from_str(&t).ok());
         Self {
             config_path,
+            auth_path,
             cache_path: config_dir.join("steam-owned-cache.json"),
             config: RwLock::new(config),
+            auth: RwLock::new(auth),
+            qr: Mutex::new(None),
             last: RwLock::new((0, None)),
         }
     }
@@ -159,9 +201,12 @@ impl SteamWeb {
 
     pub fn status(&self, steam_root: Option<&Path>) -> WebStatus {
         let (owned, message) = self.last.read().unwrap().clone();
+        let auth = self.auth.read().unwrap().clone();
         WebStatus {
             has_key: self.config.read().unwrap().api_key.is_some(),
-            steam_id: self.steam_id(steam_root),
+            logged_in: auth.is_some(),
+            account_name: auth.as_ref().map(|a| a.account_name.clone()).filter(|n| !n.is_empty()),
+            steam_id: auth.map(|a| a.steam_id).or_else(|| self.steam_id(steam_root)),
             accounts: steam_root.map(local_accounts).unwrap_or_default(),
             owned,
             message,
@@ -171,10 +216,21 @@ impl SteamWeb {
     /// Jogos da conta. `None` quando não há chave configurada.
     /// Em falha de rede usa o cache e registra o aviso em `status().message`.
     pub fn owned(&self, steam_root: Option<&Path>) -> Option<Vec<OwnedGame>> {
-        let key = self.config.read().unwrap().api_key.clone()?;
-        let result = match self.steam_id(steam_root) {
-            None => Err("Não achei sua conta Steam neste PC. Informe o SteamID.".to_string()),
-            Some(id) => fetch(&key, &id),
+        let key = self.config.read().unwrap().api_key.clone();
+        let auth = self.auth.read().unwrap().clone();
+        if key.is_none() && auth.is_none() {
+            return None;
+        }
+        let result = match (key, auth) {
+            // A chave é o caminho oficial: tem prioridade quando existe.
+            (Some(key), _) => match self.steam_id(steam_root) {
+                None => Err("Não achei sua conta Steam neste PC. Informe o SteamID.".to_string()),
+                Some(id) => fetch("key", &key, &id),
+            },
+            (None, Some(a)) => steam_auth::access_token(&a.refresh_token, a.steam_id.parse().unwrap_or(0))
+                .and_then(|t| fetch("access_token", &t, &a.steam_id))
+                .map_err(|e| format!("{e} Se o problema continuar, saia e entre de novo.")),
+            (None, None) => unreachable!(),
         };
         let (games, msg) = match result {
             Ok(games) => {
@@ -195,7 +251,74 @@ impl SteamWeb {
     }
 }
 
-fn fetch(key: &str, steam_id: &str) -> Result<Vec<OwnedGame>, String> {
+impl SteamWeb {
+    /// Começa o login por QR. O QR é lido pelo app da Steam no celular.
+    pub fn qr_start(&self) -> Result<QrStart, String> {
+        let c = steam_auth::begin_qr()?;
+        let out = QrStart { svg: steam_auth::qr_svg(&c.url), interval_ms: interval_ms(&c) };
+        *self.qr.lock().unwrap() = Some(c);
+        Ok(out)
+    }
+
+    /// Pergunta à Steam se o QR já foi lido e aprovado.
+    pub fn qr_poll(&self) -> Result<QrPoll, String> {
+        let mut guard = self.qr.lock().unwrap();
+        let c = guard.as_mut().ok_or("Nenhum login em andamento.")?;
+        let poll = steam_auth::poll_qr(c).inspect_err(|_| *guard = None)?;
+        match poll {
+            Poll::Waiting { scanned, new_url } => Ok(QrPoll {
+                state: "waiting",
+                scanned,
+                svg: new_url.map(|u| steam_auth::qr_svg(&u)),
+                account: None,
+            }),
+            Poll::Done { refresh_token, account_name } => {
+                *guard = None;
+                let steam_id = steam_auth::steam_id_from_token(&refresh_token)
+                    .filter(|id| valid_steam_id(id))
+                    .ok_or("A Steam aceitou o login, mas não consegui ler o SteamID do token.")?;
+                let state = AuthState { refresh_token, steam_id, account_name: account_name.clone() };
+                write_private(&self.auth_path, &serde_json::to_string_pretty(&state).unwrap()).map_err(|e| e.to_string())?;
+                *self.auth.write().unwrap() = Some(state);
+                Ok(QrPoll { state: "done", scanned: true, svg: None, account: Some(account_name) })
+            }
+        }
+    }
+
+    pub fn qr_cancel(&self) {
+        *self.qr.lock().unwrap() = None;
+    }
+
+    /// Esquece o login deste PC (o token salvo é apagado).
+    pub fn logout(&self) {
+        *self.auth.write().unwrap() = None;
+        let _ = fs::remove_file(&self.auth_path);
+        if self.config.read().unwrap().api_key.is_none() {
+            let _ = fs::remove_file(&self.cache_path);
+        }
+    }
+}
+
+fn interval_ms(c: &QrChallenge) -> u64 {
+    ((c.interval_secs * 1000.0) as u64).clamp(2000, 10_000)
+}
+
+/// Arquivo só do usuário (0600 no Linux/Mac; no Windows fica na pasta de perfil dele).
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)?.write_all(text.as_bytes())
+}
+
+fn fetch(cred_name: &str, cred: &str, steam_id: &str) -> Result<Vec<OwnedGame>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(10)))
         .http_status_as_error(false)
@@ -203,7 +326,7 @@ fn fetch(key: &str, steam_id: &str) -> Result<Vec<OwnedGame>, String> {
         .into();
     let mut resp = agent
         .get(API)
-        .query("key", key)
+        .query(cred_name, cred)
         .query("steamid", steam_id)
         .query("include_appinfo", "1")
         .query("include_played_free_games", "1")
@@ -212,7 +335,8 @@ fn fetch(key: &str, steam_id: &str) -> Result<Vec<OwnedGame>, String> {
         .map_err(|e| format!("Sem conexão com a Steam ({e})."))?;
     match resp.status().as_u16() {
         200 => {}
-        401 | 403 => return Err("A Steam recusou a chave. Confira se ela foi copiada inteira.".into()),
+        401 | 403 if cred_name == "key" => return Err("A Steam recusou a chave. Confira se ela foi copiada inteira.".into()),
+        401 | 403 => return Err("A Steam recusou o login (a sessão pode ter expirado).".into()),
         429 => return Err("A Steam limitou as consultas por agora. Tente de novo em alguns minutos.".into()),
         s => return Err(format!("A Steam respondeu com erro {s}.")),
     }
@@ -263,6 +387,27 @@ mod tests {
         assert_eq!(a.len(), 2);
         assert_eq!(a[0].name, "Ricardo");
         assert!(a[0].most_recent);
+    }
+
+    #[test]
+    fn logout_removes_saved_login_and_status_reflects_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = AuthState { refresh_token: "r".into(), steam_id: "76561198000000001".into(), account_name: "ricardo".into() };
+        write_private(&tmp.path().join("steam-login.json"), &serde_json::to_string(&state).unwrap()).unwrap();
+        let w = SteamWeb::new(tmp.path());
+        let st = w.status(None);
+        assert!(st.logged_in);
+        assert_eq!(st.account_name.as_deref(), Some("ricardo"));
+        assert_eq!(st.steam_id.as_deref(), Some("76561198000000001"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(tmp.path().join("steam-login.json")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "token só legível pelo dono");
+        }
+        w.logout();
+        assert!(!SteamWeb::new(tmp.path()).status(None).logged_in);
+        assert!(w.qr_poll().is_err(), "sem login em andamento");
     }
 
     #[test]

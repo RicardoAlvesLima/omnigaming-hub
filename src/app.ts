@@ -33,8 +33,11 @@ const S = {
   /** Perfil de controle escolhido para cada jogo (id do jogo -> id do perfil). */
   gameProfiles: {} as Record<string, string>,
   steamWeb: null as SteamWebStatus | null,
+  /** Login por QR em andamento. */
+  qr: null as null | { svg: string; scanned: boolean; interval: number },
 };
 
+const steamConnected = () => !!(S.steamWeb?.hasKey || S.steamWeb?.loggedIn);
 const profileName = (id: string) => S.profiles.find((p) => p.id === id)?.name ?? id;
 const saveSettings = () =>
   void S.api.saveSettings({ theme: theme().id, accent: S.accentIdx, gameProfiles: S.gameProfiles });
@@ -54,11 +57,11 @@ function sourceGames(source: Source, limit?: number): Game[] {
   else if (source === "all") list = S.games;
   else list = S.games.filter((g) => g.connector === source.slice("connector:".length));
   list = limit ? list.slice(0, limit) : list;
-  if (source === "connector:steam" || (source === "notInstalled" && !S.steamWeb?.hasKey)) {
-    const label = S.steamWeb?.hasKey ? "Conta Steam" : "Ver biblioteca completa";
+  if (source === "connector:steam" || (source === "notInstalled" && !steamConnected())) {
+    const label = steamConnected() ? "Conta Steam" : "Ver biblioteca completa";
     const card: Game = { id: STEAM_ID, connector: "steam", sourceLabel: "Steam", title: label, installed: true, art: {} };
     // Sem conta conectada, o convite vem primeiro; depois, vira um atalho discreto no fim.
-    list = S.steamWeb?.hasKey ? [...list, card] : [card, ...list];
+    list = steamConnected() ? [...list, card] : [card, ...list];
   }
   if (source === "connector:shortcut") {
     list = [...list, { id: ADD_ID, connector: "shortcut", sourceLabel: "Atalho", title: "Adicionar atalho", installed: true, art: {} }];
@@ -180,7 +183,7 @@ function card(g: Game, ri: number, ci: number): string {
     return `<button class="card add" data-r="${ri}" data-c="${ci}" aria-label="Adicionar atalho"><span class="plus">+</span><span class="label">Adicionar atalho</span></button>`;
   }
   if (g.id === STEAM_ID) {
-    return `<button class="card add" data-r="${ri}" data-c="${ci}" aria-label="${esc(g.title)}"><span class="plus">${S.steamWeb?.hasKey ? "⚙" : "☁"}</span><span class="label">${esc(g.title)}</span></button>`;
+    return `<button class="card add" data-r="${ri}" data-c="${ci}" aria-label="${esc(g.title)}"><span class="plus">${steamConnected() ? "⚙" : "☁"}</span><span class="label">${esc(g.title)}</span></button>`;
   }
   const kind = theme().layout.shelves.card;
   const art = kind === "portrait" ? g.art.portrait : g.art.landscape;
@@ -260,7 +263,7 @@ function updateHero() {
   q(".when").textContent = isAdd ? "" : [ago(g!.lastPlayed), hours(g!.playtimeMinutes)].filter(Boolean).join(" · ");
   q("h1").textContent = !g ? "OmniGaming Hub" : isSteam ? "Biblioteca da Steam" : g.title;
   const desc = !g ? "Sua biblioteca aparece aqui."
-    : isSteam ? (S.steamWeb?.hasKey ? `Biblioteca da conta conectada: ${S.steamWeb.owned} jogos. Troque a chave ou desconecte aqui.` : "Mostre também os jogos que você tem na Steam mas não instalou. Precisa de uma chave gratuita da Steam Web API.")
+    : isSteam ? (steamConnected() ? `Biblioteca da conta conectada: ${S.steamWeb?.owned ?? 0} jogos. Gerencie ou desconecte aqui.` : "Mostre também os jogos que você tem na Steam mas não instalou. Entre com o QR code do app da Steam ou use uma chave da Web API.")
     : isAdd ? "Coloque qualquer jogo ou emulador na sua biblioteca, mesmo fora de uma loja."
     : g.installed ? ["Instalado", gb(g.sizeBytes)].filter(Boolean).join(" · ") : "Não instalado · aperte para instalar pela Steam";
   q(".desc").textContent = desc;
@@ -269,7 +272,7 @@ function updateHero() {
   q(".primary kbd").textContent = gl.a;
   q(".second kbd").textContent = gl.y;
   q(".second").hidden = isAdd;
-  q(".lbl").textContent = isSteam ? (S.steamWeb?.hasKey ? "Gerenciar" : "Conectar") : isAdd ? "Adicionar" : !g!.installed ? "Instalar" : S.tab === 0 && S.row === 0 && g!.lastPlayed ? "Continuar" : "Jogar";
+  q(".lbl").textContent = isSteam ? (steamConnected() ? "Gerenciar" : "Conectar") : isAdd ? "Adicionar" : !g!.installed ? "Instalar" : S.tab === 0 && S.row === 0 && g!.lastPlayed ? "Continuar" : "Jogar";
 
   // arte
   const art = q(".hero-art");
@@ -367,28 +370,9 @@ function renderOverlay() {
     o.querySelectorAll<HTMLElement>("[data-profile]").forEach((b) => (b.onclick = () => void S.api.inputSetProfile(b.dataset.profile!).then(pollControls)));
     void pollControls();
   } else if (S.overlay === "steam") {
-    const w = S.steamWeb;
-    const acc = w?.accounts.find((a) => a.steamId === w.steamId);
-    o.innerHTML = `<form class="dialog narrow" role="dialog" aria-label="Biblioteca da Steam" id="steam-form">
-      <h2>Biblioteca da Steam</h2>
-      <p class="desc">Para mostrar também os jogos que você tem mas não instalou, o Hub consulta a Steam Web API com uma chave sua. É grátis e leva um minuto:</p>
-      <ol class="steps">
-        <li>Abra <b>steamcommunity.com/dev/apikey</b> e entre com a sua conta.</li>
-        <li>Em "Domain name" escreva qualquer coisa (ex.: <i>localhost</i>) e confirme.</li>
-        <li>Copie a chave e cole abaixo.</li>
-      </ol>
-      <button type="button" class="btn nav" data-do="open-apikey">Abrir a página da chave</button>
-      <label><span>Chave da Steam Web API${w?.hasKey ? " (já salva; cole outra para trocar)" : ""}</span><input class="nav" name="key" autocomplete="off" spellcheck="false" placeholder="32 letras e números"></label>
-      <label><span>Conta${acc ? `: <b>${esc(acc.name)}</b> (detectada neste PC)` : ""}</span><input class="nav" name="sid" autocomplete="off" placeholder="SteamID (opcional, 17 dígitos)" value="${esc(w?.steamId ?? "")}"></label>
-      ${w?.message ? `<p class="bad">⚠ ${esc(w.message)}</p>` : ""}
-      <p class="dim small">A chave fica só neste PC, no arquivo de configuração do Hub.</p>
-      <div class="row-actions">
-        <button type="submit" class="btn primary nav">Salvar</button>
-        ${w?.hasKey ? `<button type="button" class="btn nav" data-do="steam-disconnect">Desconectar</button>` : ""}
-        <button type="button" class="btn nav" data-do="close">Cancelar</button>
-      </div>
-    </form>`;
-    $<HTMLFormElement>("#steam-form").onsubmit = (e) => { e.preventDefault(); void saveSteam(); };
+    o.innerHTML = S.qr ? steamQrView() : steamHomeView();
+    const f = document.getElementById("steam-form");
+    if (f) (f as HTMLFormElement).onsubmit = (e) => { e.preventDefault(); void saveSteam(); };
   } else if (S.overlay === "add") {
     o.innerHTML = `<form class="dialog narrow" role="dialog" aria-label="Adicionar atalho" id="add-form">
       <h2>Adicionar atalho</h2>
@@ -406,6 +390,95 @@ function renderOverlay() {
   focusOverlayItem();
 }
 
+function steamHomeView(): string {
+  const w = S.steamWeb;
+  const acc = w?.accounts.find((a) => a.steamId === w.steamId);
+  return `<form class="dialog narrow" role="dialog" aria-label="Biblioteca da Steam" id="steam-form">
+      <h2>Biblioteca da Steam</h2>
+      ${w?.loggedIn
+        ? `<p class="desc">Conectado como <b>${esc(w.accountName || acc?.name || "sua conta")}</b>. O Hub guarda o login só neste PC.</p>
+           <button type="button" class="btn nav" data-do="steam-logout">Sair da conta</button>`
+        : `<p class="desc">Para mostrar também os jogos que você tem mas não instalou, entre com a sua conta Steam. Você aprova pelo app da Steam no celular, sem digitar senha aqui.</p>
+           <button type="button" class="btn primary nav" data-do="qr-start">Entrar com QR code</button>`}
+      <details class="alt"${w?.hasKey ? " open" : ""}>
+        <summary class="nav" tabindex="0">Ou use uma chave da Steam Web API</summary>
+        <ol class="steps">
+          <li>Abra <b>steamcommunity.com/dev/apikey</b> e entre com a sua conta.</li>
+          <li>Em "Domain name" escreva qualquer coisa (ex.: <i>localhost</i>) e confirme.</li>
+          <li>Copie a chave e cole abaixo.</li>
+        </ol>
+        <button type="button" class="btn nav" data-do="open-apikey">Abrir a página da chave</button>
+        <label><span>Chave da Steam Web API${w?.hasKey ? " (já salva; cole outra para trocar)" : ""}</span><input class="nav" name="key" autocomplete="off" spellcheck="false" placeholder="32 letras e números"></label>
+        <label><span>Conta${acc ? `: <b>${esc(acc.name)}</b> (detectada neste PC)` : ""}</span><input class="nav" name="sid" autocomplete="off" placeholder="SteamID (opcional, 17 dígitos)" value="${esc(w?.steamId ?? "")}"></label>
+        <div class="row-actions">
+          <button type="submit" class="btn nav">Salvar chave</button>
+          ${w?.hasKey ? `<button type="button" class="btn nav" data-do="steam-disconnect">Remover chave</button>` : ""}
+        </div>
+      </details>
+      ${w?.message ? `<p class="bad">⚠ ${esc(w.message)}</p>` : ""}
+      <div class="row-actions"><button type="button" class="btn nav" data-do="close">Fechar</button></div>
+    </form>`;
+}
+
+function steamQrView(): string {
+  const q = S.qr!;
+  return `<div class="dialog narrow" role="dialog" aria-label="Entrar com QR code">
+      <h2>Entrar com QR code</h2>
+      <ol class="steps">
+        <li>Abra o app <b>Steam</b> no celular.</li>
+        <li>Use a leitura de QR code do app (ícone de QR code ou câmera).</li>
+        <li>Aponte para o código abaixo e confirme o login.</li>
+      </ol>
+      <div class="qr-box" id="qr-box">${q.svg}</div>
+      <p class="desc" id="qr-status">${q.scanned ? "Código lido. Confirme no celular." : "Aguardando você ler o código…"}</p>
+      <div class="row-actions"><button type="button" class="btn nav" data-do="qr-cancel">Cancelar</button></div>
+    </div>`;
+}
+
+let qrTimer = 0;
+async function qrStart() {
+  try {
+    const r = await S.api.steamQrStart();
+    S.qr = { svg: r.svg, scanned: false, interval: r.intervalMs };
+    S.overlayFocus = 0;
+    renderOverlay();
+    qrTimer = window.setTimeout(qrPoll, S.qr.interval);
+  } catch (e) {
+    toast(String(e));
+  }
+}
+
+async function qrPoll() {
+  if (!S.qr || S.overlay !== "steam") return;
+  try {
+    const r = await S.api.steamQrPoll();
+    if (!S.qr) return;
+    if (r.state === "done") {
+      S.qr = null;
+      closeOverlay();
+      toast("Conta conectada. Buscando sua biblioteca…");
+      await refresh();
+      const w = S.steamWeb;
+      toast(w?.message ? `Steam: ${w.message}` : `${w?.owned ?? 0} jogos da sua conta Steam`);
+      return;
+    }
+    S.qr.scanned = r.scanned;
+    if (r.svg) { S.qr.svg = r.svg; const box = document.getElementById("qr-box"); if (box) box.innerHTML = r.svg; }
+    const st = document.getElementById("qr-status");
+    if (st) st.textContent = r.scanned ? "Código lido. Confirme no celular." : "Aguardando você ler o código…";
+    qrTimer = window.setTimeout(qrPoll, S.qr.interval);
+  } catch (e) {
+    S.qr = null;
+    renderOverlay();
+    toast(String(e));
+  }
+}
+
+function qrStop() {
+  clearTimeout(qrTimer);
+  if (S.qr) { S.qr = null; void S.api.steamQrCancel(); }
+}
+
 function miniLayout(t: Theme): string {
   const parts = t.layout.blocks.map((b) => {
     if (b === "hero") return `<i class="m-hero" style="background:${t.accents[0].c}"></i>`;
@@ -420,7 +493,8 @@ function describe(t: Theme): string {
   return `${t.layout.shelves.card === "portrait" ? "capas verticais" : "cartões largos"} · ${bg}`;
 }
 
-const overlayItems = () => Array.from(document.querySelectorAll<HTMLElement>("#overlay .nav"));
+// Só o que está visível (itens dentro de um <details> fechado não recebem foco).
+const overlayItems = () => Array.from(document.querySelectorAll<HTMLElement>("#overlay .nav")).filter((e) => e.offsetParent !== null);
 function focusOverlayItem() {
   const items = overlayItems();
   if (!items.length) return;
@@ -435,6 +509,7 @@ function openOverlay(o: Overlay) {
 }
 
 function closeOverlay() {
+  qrStop();
   S.overlay = null;
   renderOverlay();
   $("#app").focus();
@@ -444,10 +519,18 @@ async function overlayDo(what: string) {
   const g = focused();
   if (what === "close") closeOverlay();
   else if (what === "open-apikey") void S.api.openUrl("https://steamcommunity.com/dev/apikey").catch(() => toast("Abra steamcommunity.com/dev/apikey no navegador"));
+  else if (what === "qr-start") await qrStart();
+  else if (what === "qr-cancel") { qrStop(); renderOverlay(); }
+  else if (what === "steam-logout") {
+    await S.api.steamLogout();
+    closeOverlay();
+    toast("Você saiu da conta Steam");
+    await refresh();
+  }
   else if (what === "steam-disconnect") {
     await S.api.steamWebConfigure(null, null);
     closeOverlay();
-    toast("Biblioteca completa desconectada");
+    toast("Chave removida");
     await refresh();
   }
   else if (what === "cycle-profile" && g) {
@@ -616,7 +699,7 @@ function onAction(a: Action) {
     else if (a === "down" || a === "right") { S.overlayFocus++; focusOverlayItem(); }
     else if (a === "a") {
       const el = overlayItems()[S.overlayFocus];
-      if (el && el.tagName === "BUTTON") el.click();
+      if (el && (el.tagName === "BUTTON" || el.tagName === "SUMMARY")) el.click();
     }
     return;
   }

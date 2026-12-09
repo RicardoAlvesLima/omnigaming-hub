@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ponte com o núcleo em Rust. Fora do Tauri (npm run dev no navegador) usa dados de demonstração.
 
-import type { Game, InputProfile, InputStatus, NewShortcut, Snapshot, SteamWebStatus } from "./types";
+import type { Game, InputProfile, InputStatus, NewShortcut, QrPoll, QrStart, Snapshot, SteamWebStatus } from "./types";
 import { mockApi } from "./mock";
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
@@ -25,6 +25,10 @@ export interface Api {
   steamWebStatus(): Promise<SteamWebStatus | null>;
   steamWebConfigure(apiKey: string | null, steamId: string | null): Promise<void>;
   openUrl(url: string): Promise<void>;
+  steamQrStart(): Promise<QrStart>;
+  steamQrPoll(): Promise<QrPoll>;
+  steamQrCancel(): Promise<void>;
+  steamLogout(): Promise<void>;
 }
 
 async function tauriApi(): Promise<Api> {
@@ -55,6 +59,10 @@ async function tauriApi(): Promise<Api> {
     steamWebStatus: () => invoke("steam_web_status"),
     steamWebConfigure: (apiKey, steamId) => invoke("steam_web_configure", { apiKey, steamId }),
     openUrl: (url) => openUrl(url),
+    steamQrStart: () => invoke("steam_qr_start"),
+    steamQrPoll: () => invoke("steam_qr_poll"),
+    steamQrCancel: () => invoke("steam_qr_cancel"),
+    steamLogout: () => invoke("steam_logout"),
   };
 }
 

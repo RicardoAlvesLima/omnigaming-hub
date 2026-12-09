@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hub_core::connectors::shortcuts::{NewShortcut, Shortcut, ShortcutsConnector};
 use hub_core::connectors::steam::SteamConnector;
-use hub_core::connectors::steam_web::WebStatus;
+use hub_core::connectors::steam_web::{QrPoll, QrStart, WebStatus};
 use hub_core::library::Snapshot;
 use hub_core::{launch, Library};
 use hub_input::service::{InputService, Status as InputStatus};
@@ -34,6 +34,36 @@ async fn library_refresh(hub: State<'_, Hub>) -> Result<Snapshot, String> {
 #[tauri::command]
 fn steam_web_status(hub: State<'_, Hub>) -> Option<WebStatus> {
     hub.steam.web_status()
+}
+
+#[tauri::command]
+async fn steam_qr_start(hub: State<'_, Hub>) -> Result<QrStart, String> {
+    let steam = hub.steam.clone();
+    tauri::async_runtime::spawn_blocking(move || steam.web().ok_or("Steam não disponível".to_string())?.qr_start())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn steam_qr_poll(hub: State<'_, Hub>) -> Result<QrPoll, String> {
+    let steam = hub.steam.clone();
+    tauri::async_runtime::spawn_blocking(move || steam.web().ok_or("Steam não disponível".to_string())?.qr_poll())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn steam_qr_cancel(hub: State<'_, Hub>) {
+    if let Some(w) = hub.steam.web() {
+        w.qr_cancel();
+    }
+}
+
+#[tauri::command]
+fn steam_logout(hub: State<'_, Hub>) {
+    if let Some(w) = hub.steam.web() {
+        w.logout();
+    }
 }
 
 #[tauri::command]
@@ -156,7 +186,11 @@ pub fn run() {
             input_select_pad,
             input_recheck,
             steam_web_status,
-            steam_web_configure
+            steam_web_configure,
+            steam_qr_start,
+            steam_qr_poll,
+            steam_qr_cancel,
+            steam_logout
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o OmniGaming Hub");

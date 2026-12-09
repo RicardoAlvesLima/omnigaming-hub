@@ -10,6 +10,12 @@ e deixa você navegar e jogar sem tocar no teclado. Software livre, licença GPL
 - **Conector Steam**: lê os jogos instalados em todas as bibliotecas da Steam,
   com último acesso, tempo jogado, tamanho e capas (do cache local da Steam, ou
   do CDN quando não há cópia local). Não precisa de login nem chave de API.
+- **Login por QR code** (experimental): na aba Biblioteca, primeiro cartão da linha Steam →
+  *Entrar com QR code* → leia com o app Steam do celular e confirme. Não digita senha no Hub;
+  só um token de sessão fica em `steam-login.json` (permissão 0600), e *Sair da conta* apaga.
+  Usa o fluxo de login por QR da Steam, que não é documentado oficialmente e ainda não foi
+  testado contra a Steam real; se falhar, a mensagem mostra o código de erro. A chave de API
+  abaixo continua funcionando como alternativa.
 - **Biblioteca completa da Steam** (opcional): com uma chave gratuita da Steam Web API,
   aparecem também os jogos da conta que não estão instalados, com o botão *Instalar*.
   O SteamID é detectado do cliente Steam; a chave fica só no PC (`steam.json` na pasta de

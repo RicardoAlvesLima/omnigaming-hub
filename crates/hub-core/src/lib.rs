@@ -13,6 +13,7 @@ pub mod connectors;
 pub mod launch;
 pub mod library;
 pub mod model;
+pub mod pb;
 pub mod vdf;
 
 pub use connector::{Connector, ConnectorError};
