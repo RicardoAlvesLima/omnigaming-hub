@@ -10,7 +10,8 @@ export const isWindows = /Windows/i.test(navigator.userAgent);
 export interface Api {
   refresh(): Promise<Snapshot>;
   launch(id: string): Promise<void>;
-  install(id: string): Promise<void>;
+  install(id: string, library?: string, password?: string): Promise<void>;
+  steamLibraries(): Promise<string[]>;
   installProgress(id: string): Promise<InstallProgress | null>;
   addShortcut(s: NewShortcut): Promise<void>;
   removeShortcut(id: string): Promise<void>;
@@ -41,7 +42,8 @@ async function tauriApi(): Promise<Api> {
   return {
     refresh: () => invoke<Snapshot>("library_refresh"),
     launch: (id) => invoke("game_launch", { id }),
-    install: (id) => invoke("game_install", { id }),
+    install: (id, library, password) => invoke("game_install", { id, library, password }),
+    steamLibraries: () => invoke("steam_libraries"),
     installProgress: (id) => invoke("game_install_progress", { id }),
     addShortcut: async (shortcut) => { await invoke("shortcut_add", { shortcut }); },
     removeShortcut: async (id) => { await invoke("shortcut_remove", { id }); },

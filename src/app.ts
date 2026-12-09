@@ -12,7 +12,7 @@ import type { ConnectorStatus, Game, InputProfile, InputStatus, SteamWebStatus }
 const ADD_ID = "__add_shortcut";
 const STEAM_ID = "__steam_account";
 const isPseudo = (g: Game | null) => !!g && (g.id === ADD_ID || g.id === STEAM_ID);
-type Overlay = null | "theme" | "details" | "add" | "controls" | "steam";
+type Overlay = null | "theme" | "details" | "add" | "controls" | "steam" | "install";
 
 interface Row { label: string; items: Game[] }
 
@@ -20,7 +20,10 @@ const S = {
   api: null as unknown as Api,
   games: [] as Game[],
   connectors: [] as ConnectorStatus[],
-  installs: {} as Record<string, { pct: number | null; since: number }>,
+  installFor: null as Game | null,
+  libs: [] as string[],
+  installLib: "",
+  installs: {} as Record<string, { pct: number | null; since: number; msg: string }>,
   themeIdx: 0,
   accentIdx: 0,
   tab: 0,
@@ -41,7 +44,7 @@ const S = {
 const steamConnected = () => !!(S.steamWeb?.hasKey || S.steamWeb?.loggedIn);
 const profileName = (id: string) => S.profiles.find((p) => p.id === id)?.name ?? id;
 const saveSettings = () =>
-  void S.api.saveSettings({ theme: theme().id, accent: S.accentIdx, gameProfiles: S.gameProfiles });
+  void S.api.saveSettings({ theme: theme().id, accent: S.accentIdx, gameProfiles: S.gameProfiles, installLib: S.installLib });
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -376,6 +379,19 @@ function renderOverlay() {
     o.innerHTML = S.qr ? steamQrView() : steamHomeView();
     const f = document.getElementById("steam-form");
     if (f) (f as HTMLFormElement).onsubmit = (e) => { e.preventDefault(); void saveSteam(); };
+  } else if (S.overlay === "install") {
+    const g = S.installFor!;
+    const libs = [...S.libs].sort((x, y) => (y === S.installLib ? 1 : 0) - (x === S.installLib ? 1 : 0));
+    o.innerHTML = `<form class="dialog narrow" role="dialog" aria-label="Instalar ${esc(g.title)}" id="install-form">
+      <h2>Instalar ${esc(g.title)}</h2>
+      <p class="desc">Em qual pasta da Steam instalar? O Hub baixa direto, sem abrir o seletor da Steam.</p>
+      ${libs.map((l, i) => `<button type="button" class="btn nav${i === 0 ? " primary" : ""}" data-do="install-lib" data-lib="${esc(l)}">${esc(l)}</button>`).join("")}
+      <label>Senha da Steam (só na primeira vez; não é guardada)<input class="nav" name="pw" type="password" autocomplete="off" placeholder="deixe vazio se já instalou antes por aqui"></label>
+      <p class="desc">Depois, aprove o login no app Steam do celular, se ele pedir.</p>
+      <div class="row-actions">
+        <button type="button" class="btn nav" data-do="install-steam">Deixar a Steam perguntar</button>
+        <button type="button" class="btn nav" data-do="close">Cancelar</button>
+      </div></form>`;
   } else if (S.overlay === "add") {
     o.innerHTML = `<form class="dialog narrow" role="dialog" aria-label="Adicionar atalho" id="add-form">
       <h2>Adicionar atalho</h2>
@@ -387,7 +403,7 @@ function renderOverlay() {
     </form>`;
     $<HTMLFormElement>("#add-form").onsubmit = (e) => { e.preventDefault(); saveShortcut(); };
   }
-  o.querySelectorAll<HTMLElement>("[data-do]").forEach((b) => (b.onclick = () => overlayDo(b.dataset.do!)));
+  o.querySelectorAll<HTMLElement>("[data-do]").forEach((b) => (b.onclick = () => overlayDo(b.dataset.do!, b)));
   o.querySelectorAll<HTMLElement>("[data-theme]").forEach((b) => (b.onclick = () => pickTheme(Number(b.dataset.theme))));
   o.querySelectorAll<HTMLElement>("[data-accent]").forEach((b) => (b.onclick = () => pickAccent(Number(b.dataset.accent))));
   focusOverlayItem();
@@ -518,10 +534,17 @@ function closeOverlay() {
   $("#app").focus();
 }
 
-async function overlayDo(what: string) {
+async function overlayDo(what: string, el?: HTMLElement) {
   const g = focused();
   if (what === "close") closeOverlay();
   else if (what === "open-apikey") void S.api.openUrl("https://steamcommunity.com/dev/apikey").catch(() => toast("Abra steamcommunity.com/dev/apikey no navegador"));
+  else if (what === "install-lib" || what === "install-steam") {
+    const lib = what === "install-lib" ? el?.dataset.lib : undefined;
+    const pw = (document.querySelector<HTMLInputElement>("#install-form input[name=pw]")?.value) || undefined;
+    const game = S.installFor;
+    closeOverlay();
+    if (game) await startInstall(game, lib, pw);
+  }
   else if (what === "qr-start") await qrStart();
   else if (what === "qr-cancel") { qrStop(); renderOverlay(); }
   else if (what === "steam-logout") {
@@ -654,13 +677,14 @@ async function play(g: Game) {
   if (g.id === STEAM_ID) { openOverlay("steam"); return; }
   if (!g.installed) {
     if (S.installs[g.id]) { toast(installText(g.id)); return; }
-    toast(`Pedindo a instalação de ${g.title} à Steam…`);
-    try {
-      await S.api.install(g.id);
-      S.installs[g.id] = { pct: null, since: Date.now() };
-      render();
-      pollInstalls();
-    } catch (e) { toast(`Não foi possível instalar: ${e}`); }
+    const libs = steamConnected() && g.connector === "steam" ? await S.api.steamLibraries().catch(() => []) : [];
+    if (libs.length) {
+      S.libs = libs; S.installFor = g;
+      if (!libs.includes(S.installLib)) S.installLib = libs[0];
+      openOverlay("install");
+      return;
+    }
+    await startInstall(g);
     return;
   }
   const prof = S.gameProfiles[g.id] ?? "off";
@@ -673,9 +697,21 @@ async function play(g: Game) {
   }
 }
 
+async function startInstall(g: Game, library?: string, password?: string) {
+  toast(library ? `Instalando ${g.title} em ${library}…` : `Pedindo a instalação de ${g.title} à Steam…`);
+  try {
+    await S.api.install(g.id, library, password);
+    if (library) { S.installLib = library; saveSettings(); }
+    S.installs[g.id] = { pct: null, since: Date.now(), msg: "" };
+    render();
+    void pollInstalls();
+  } catch (e) { toast(`Não foi possível instalar: ${e}`); }
+}
+
 function installText(id: string): string {
   const p = S.installs[id]?.pct;
-  return p == null ? "Aguardando a Steam iniciar o download…" : `Baixando… ${p}%`;
+  const m = S.installs[id]?.msg;
+  return p == null ? (m || "Aguardando a Steam iniciar o download…") : `Baixando… ${p}%`;
 }
 
 let installTimer = 0;
@@ -687,14 +723,18 @@ async function pollInstalls() {
   for (const id of ids) {
     const p = await S.api.installProgress(id).catch(() => null);
     const title = S.games.find((g) => g.id === id)?.title ?? "Jogo";
-    if (p?.installed) {
+    if (p?.error) {
+      delete S.installs[id]; finished = true;
+      toast(`${title}: ${p.error}`);
+    } else if (p?.installed) {
       delete S.installs[id]; finished = true;
       toast(`${title} instalado!`);
-    } else if (p?.started) {
-      S.installs[id].pct = p.bytes_total ? Math.min(99, Math.floor((p.bytes_done / p.bytes_total) * 100)) : 0;
+    } else if (p?.started || p?.message) {
+      S.installs[id].msg = p.message ?? "";
+      if (p.started) S.installs[id].pct = p.bytes_total ? Math.min(99, Math.floor((p.bytes_done / p.bytes_total) * 100)) : 0;
       const bar = document.querySelector<HTMLElement>(`.card[data-id="${CSS.escape(id)}"] .prog i`);
       if (bar) bar.style.width = `${S.installs[id].pct}%`;
-    } else if (Date.now() - S.installs[id].since > 120_000) {
+    } else if (Date.now() - S.installs[id].since > 300_000) {
       delete S.installs[id]; finished = true;
       toast(`A Steam não começou a instalar ${title}. Confirme a janela dela, se ela abriu.`);
     }
@@ -813,6 +853,7 @@ export async function start() {
   const ti = THEMES.findIndex((t) => t.id === saved.theme);
   if (ti >= 0) S.themeIdx = ti;
   if (typeof saved.accent === "number") S.accentIdx = Math.min(saved.accent, theme().accents.length - 1);
+  if (typeof saved.installLib === "string") S.installLib = saved.installLib;
   if (saved.gameProfiles && typeof saved.gameProfiles === "object") S.gameProfiles = saved.gameProfiles as Record<string, string>;
   S.profiles = await S.api.inputProfiles().catch(() => []);
   S.api.onReturnToHub(() => { closeOverlay(); toast("De volta ao Hub"); void refresh(); });

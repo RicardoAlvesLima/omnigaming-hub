@@ -60,6 +60,14 @@ impl SteamConnector {
         self.root.iter().map(|r| r.join("appcache").join("librarycache")).collect()
     }
 
+    /// Pastas de biblioteca conhecidas pela Steam (onde dá para instalar jogos).
+    pub fn libraries(&self) -> Vec<PathBuf> {
+        match self.root.as_deref() {
+            Some(r) => self.library_folders(r).into_iter().filter(|p| p.is_dir()).collect(),
+            None => vec![],
+        }
+    }
+
     fn library_folders(&self, root: &Path) -> Vec<PathBuf> {
         let mut out = vec![root.to_path_buf()];
         for candidate in [

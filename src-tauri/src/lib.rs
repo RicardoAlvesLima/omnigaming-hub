@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hub_core::connectors::shortcuts::{NewShortcut, Shortcut, ShortcutsConnector};
 use hub_core::connectors::steam::SteamConnector;
+use hub_core::connectors::steamcmd::{CmdState, SteamCmd};
 use hub_core::connectors::steam_web::{QrPoll, QrStart, WebStatus};
 use hub_core::library::Snapshot;
 use hub_core::{launch, Library};
@@ -18,6 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 struct Hub {
     library: Arc<Library>,
     steam: Arc<SteamConnector>,
+    cmd: SteamCmd,
     shortcuts: Arc<ShortcutsConnector>,
     config_dir: PathBuf,
     input: InputService,
@@ -83,19 +85,58 @@ async fn game_launch(hub: State<'_, Hub>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn game_install(hub: State<'_, Hub>, id: String) -> Result<(), String> {
+fn steam_libraries(hub: State<'_, Hub>) -> Vec<String> {
+    hub.steam.libraries().iter().map(|p| p.to_string_lossy().to_string()).collect()
+}
+
+/// Instala um jogo da Steam. Com `library`, usa o SteamCMD nessa pasta (precisa da conta
+/// conectada); sem ela, pede à Steam (que mostra o seletor de pasta dela).
+#[tauri::command]
+fn game_install(
+    hub: State<'_, Hub>,
+    id: String,
+    library: Option<String>,
+    password: Option<String>,
+) -> Result<(), String> {
     let appid = id.strip_prefix("steam:").ok_or("só jogos da Steam")?;
+    if let Some(lib) = library {
+        let lib = std::path::PathBuf::from(lib);
+        if !hub.steam.libraries().contains(&lib) {
+            return Err("pasta que a Steam não conhece".into());
+        }
+        let account = hub
+            .steam
+            .web_status()
+            .and_then(|w| w.account_name)
+            .ok_or("conecte sua conta Steam (QR code) para escolher a pasta")?;
+        hub.cmd.clear(appid);
+        return hub.cmd.install(appid, &account, &lib, password.filter(|p| !p.is_empty()));
+    }
     if hub.steam.install(appid).is_ok() {
         return Ok(());
     }
-    // Sem o executável da Steam à vista, usa o caminho normal (abre a Steam).
     let game = hub.library.find(&id).ok_or_else(|| format!("jogo não encontrado: {id}"))?;
     launch::launch(&game.launch).map_err(|e| e.to_string())
 }
 
+#[derive(serde::Serialize)]
+struct InstallInfo {
+    #[serde(flatten)]
+    progress: hub_core::connectors::steam::InstallProgress,
+    message: Option<String>,
+    error: Option<String>,
+}
+
 #[tauri::command]
-fn game_install_progress(hub: State<'_, Hub>, id: String) -> Option<hub_core::connectors::steam::InstallProgress> {
-    id.strip_prefix("steam:").map(|a| hub.steam.install_progress(a))
+fn game_install_progress(hub: State<'_, Hub>, id: String) -> Option<InstallInfo> {
+    let appid = id.strip_prefix("steam:")?;
+    let progress = hub.steam.install_progress(appid);
+    let (message, error) = match hub.cmd.status(appid) {
+        Some(CmdState::Running(m)) => (Some(m), None),
+        Some(CmdState::Failed(e)) => (None, Some(e)),
+        None => (None, None),
+    };
+    Some(InstallInfo { progress, message, error })
 }
 
 #[tauri::command]
@@ -186,12 +227,13 @@ pub fn run() {
                 let h = handle.clone();
                 let _ = handle.run_on_main_thread(move || bring_to_front(&h));
             });
-            app.manage(Hub { library: Arc::new(library), steam, shortcuts, config_dir, input });
+            app.manage(Hub { library: Arc::new(library), cmd: SteamCmd::new(&config_dir), steam, shortcuts, config_dir, input });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             library_refresh,
             game_launch,
+            steam_libraries,
             game_install,
             game_install_progress,
             shortcut_add,

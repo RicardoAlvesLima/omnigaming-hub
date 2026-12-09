@@ -68,6 +68,7 @@ export const mockApi: Api = {
     const g = games.find((x) => x.id === id);
     if (g) g.lastPlayed = Math.floor(Date.now() / 1000);
   },
+  async steamLibraries() { return ["C:\\Program Files (x86)\\Steam", "D:\\SteamLibrary"]; },
   async install(id) { mockInstall[id] = 0; },
   async installProgress(id) {
     const t = (mockInstall[id] ?? 0) + 1;

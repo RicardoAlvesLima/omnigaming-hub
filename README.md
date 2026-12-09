@@ -22,8 +22,13 @@ e deixa você navegar e jogar sem tocar no teclado. Software livre, licença GPL
   configuração do Hub) e a lista fica em cache para funcionar offline.
 - **Instalar pelo Hub**: nos jogos não instalados, *Instalar* pede o download à Steam
   (iniciada em segundo plano, `-silent`) e o Hub mostra o progresso no cartão, lendo o
-  `appmanifest` da Steam. A Steam ainda pode mostrar a própria confirmação de instalação
-  (espaço em disco, pasta); isso não dá para eliminar.
+  `appmanifest` da Steam. Com a conta conectada por QR, o Hub pergunta **em qual pasta de
+  biblioteca instalar** e baixa pelo **SteamCMD** (baixado sozinho para a pasta de
+  configuração do Hub), sem o seletor da Steam. O SteamCMD tem login próprio: na primeira
+  instalação digite a senha da Steam no Hub (ela não é guardada) e aprove no app do celular;
+  depois o SteamCMD lembra o login. Em Linux de 64 bits o SteamCMD pode precisar das libs
+  de 32 bits (`lib32gcc-s1` no Debian/Ubuntu). *Deixar a Steam perguntar* usa o caminho antigo
+  (`steam://install`). Experimental: não foi testado contra a Steam real.
 - **Atalhos manuais**: adicione qualquer executável (jogo sem loja, emulador,
   jogo antigo). Ficam em `%APPDATA%\io.github.ricardoalveslima.omnigaminghub\shortcuts.json`.
 - **Interface Vitrine** com navegação por controle (Xbox, DualSense, genéricos)
