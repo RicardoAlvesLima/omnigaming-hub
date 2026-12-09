@@ -1,0 +1,100 @@
+# OmniGaming Hub
+
+Launcher de PC feito para a TV e para o controle: junta seus jogos num só lugar
+e deixa você navegar e jogar sem tocar no teclado. Software livre, licença GPLv3.
+
+> Estado: **protótipo para Windows**. Linux e Mac vêm depois.
+
+## O que já funciona
+
+- **Conector Steam**: lê os jogos instalados em todas as bibliotecas da Steam,
+  com último acesso, tempo jogado, tamanho e capas (do cache local da Steam, ou
+  do CDN quando não há cópia local). Não precisa de login nem chave de API.
+- **Atalhos manuais**: adicione qualquer executável (jogo sem loja, emulador,
+  jogo antigo). Ficam em `%APPDATA%\io.github.ricardoalveslima.omnigaminghub\shortcuts.json`.
+- **Interface Vitrine** com navegação por controle (Xbox, DualSense, genéricos)
+  e teclado.
+- **Temas que mudam o layout**, não só as cores. Quatro temas de exemplo:
+  - *Vitrine*: destaque + prateleiras de cartões largos, fundo animado;
+  - *Pôster*: sem destaque, capas verticais, arte do jogo desfocada no fundo;
+  - *Cinema*: arte ocupando a tela toda, uma prateleira, partículas;
+  - *Alto contraste*: sem animações, contraste máximo.
+
+## Controles
+
+| Ação | Controle | Teclado |
+|---|---|---|
+| Navegar | D-pad ou analógico esquerdo | Setas |
+| Jogar / confirmar | A / ✕ | Enter |
+| Voltar | B / ○ | Esc |
+| Detalhes | Y / △ | Y |
+| Trocar aba | LB / RB | Q / E |
+| Temas | Menu / Options | T |
+| Recarregar biblioteca | View / Create | Tab |
+
+## Rodar no Windows
+
+Pré-requisitos (uma vez só):
+
+1. [Rust](https://rustup.rs) (toolchain `stable-msvc`)
+2. [Node.js 22](https://nodejs.org)
+3. *Microsoft C++ Build Tools* com "Desenvolvimento para desktop com C++"
+4. WebView2 (já vem no Windows 10/11 atualizados)
+
+Depois:
+
+```powershell
+git clone https://github.com/RicardoAlvesLima/omnigaming-hub
+cd omnigaming-hub
+npm install
+npm run tauri dev      # abre o app em modo de desenvolvimento
+npm run tauri build    # gera o instalador em target\release\bundle
+```
+
+Cada push na `main` também gera o instalador pelo GitHub Actions (aba *Actions*,
+artefato `omnigaming-hub-windows`).
+
+Para mexer só na interface sem Rust: `npm run dev` e abra `http://localhost:1420`
+no navegador. Ela usa jogos de demonstração.
+
+## Estrutura
+
+```
+crates/hub-core/     núcleo em Rust, sem janela: modelo, conectores, lançamento (com testes)
+  src/connectors/    steam.rs, shortcuts.rs — um arquivo por integração
+src-tauri/           app Tauri 2: comandos que a interface chama
+src/                 interface (TypeScript + CSS, sem framework)
+  themes/*.json      temas: cores, blocos, prateleiras, abas e animações
+```
+
+### Adicionar uma integração nova
+
+1. Crie `crates/hub-core/src/connectors/<loja>.rs` implementando o trait `Connector`
+   (`id`, `label`, `scan`).
+2. Registre em `Library::with_defaults`.
+3. Se a loja abre jogos por URI (ex.: `com.epicgames.launcher://`), libere o esquema
+   em `launch.rs`.
+
+### Criar um tema
+
+Copie um arquivo de `src/themes/`, mude o `id` e registre em `src/theme.ts`. Dá para trocar:
+
+- `layout.blocks`: quais blocos aparecem e em que ordem (`header`, `hero`, `shelves`, `footer`);
+- `layout.shelves.card`: `landscape` ou `portrait`, largura e espaçamento;
+- `tabs`: abas e prateleiras, cada uma com uma fonte (`recent`, `installed`, `all`,
+  `notInstalled`, `connector:steam`, `connector:shortcut`);
+- `animation.focus`: `scale`, `lift` ou `glow`;
+- `animation.background`: `none`, `drift`, `particles` ou `art-blur`.
+
+## Próximos passos
+
+- Serviço de entrada em Rust (SDL3): controle navegando o Hub mesmo sem foco na janela,
+  botão Guide para abrir o Hub por cima do jogo.
+- Conversão de qualquer controle para XInput (driver de controle virtual) e
+  mapeamento de controle para teclado e mouse por jogo.
+- Editor de temas dentro do app e importação de temas `.json`.
+- Teclado virtual para digitar com o controle.
+
+## Licença
+
+GPL-3.0-or-later. Veja [LICENSE](LICENSE).

@@ -1,0 +1,27 @@
+{
+  "id": "alto-contraste",
+  "name": "Alto contraste",
+  "tokens": {
+    "bg": "#000000", "panel": "#262626", "foot": "#141414", "text": "#FFFFFF", "muted": "#E0E0E0",
+    "body": "#F0F0F0", "dim": "#C8C8C8", "line": "#8A8A8A",
+    "fontDisplay": "'Segoe UI', system-ui, sans-serif",
+    "fontBody": "'Segoe UI', system-ui, sans-serif",
+    "radius": 4
+  },
+  "accents": [
+    { "name": "Amarelo", "c": "#FFE600", "on": "#000000" },
+    { "name": "Ciano", "c": "#00E5FF", "on": "#000000" }
+  ],
+  "layout": {
+    "blocks": ["header", "hero", "shelves", "footer"],
+    "hero": { "height": 300, "art": "landscape", "showDescription": true },
+    "shelves": { "card": "landscape", "cardWidth": 320, "gap": 24, "labels": true }
+  },
+  "animation": { "focus": "scale", "background": "none", "speed": 0 },
+  "tabs": [
+    { "name": "Início", "rows": [
+      { "label": "Continuar jogando", "source": "recent", "limit": 12 },
+      { "label": "Todos os jogos", "source": "all" }
+    ] }
+  ]
+}

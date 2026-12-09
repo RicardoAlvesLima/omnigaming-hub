@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Ponte com o núcleo em Rust. Fora do Tauri (npm run dev no navegador) usa dados de demonstração.
+
+import type { Game, NewShortcut, Snapshot } from "./types";
+import { mockApi } from "./mock";
+
+export const inTauri = "__TAURI_INTERNALS__" in window;
+
+export interface Api {
+  refresh(): Promise<Snapshot>;
+  launch(id: string): Promise<void>;
+  addShortcut(s: NewShortcut): Promise<void>;
+  removeShortcut(id: string): Promise<void>;
+  loadSettings(): Promise<Record<string, unknown>>;
+  saveSettings(s: Record<string, unknown>): Promise<void>;
+  pickExe(): Promise<string | null>;
+  imageUrl(pathOrUrl: string): string;
+}
+
+async function tauriApi(): Promise<Api> {
+  const { invoke, convertFileSrc } = await import("@tauri-apps/api/core");
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  return {
+    refresh: () => invoke<Snapshot>("library_refresh"),
+    launch: (id) => invoke("game_launch", { id }),
+    addShortcut: async (shortcut) => { await invoke("shortcut_add", { shortcut }); },
+    removeShortcut: async (id) => { await invoke("shortcut_remove", { id }); },
+    loadSettings: () => invoke("settings_load"),
+    saveSettings: (settings) => invoke("settings_save", { settings }),
+    pickExe: async () => {
+      const r = await open({ multiple: false, directory: false, filters: [{ name: "Programas", extensions: ["exe", "bat", "lnk", "url"] }] });
+      return typeof r === "string" ? r : null;
+    },
+    imageUrl: (p) => (/^https?:/.test(p) ? p : convertFileSrc(p)),
+  };
+}
+
+export const api: Promise<Api> = inTauri ? tauriApi() : Promise.resolve(mockApi);
+
+export function shortcutLocalId(g: Game): string | null {
+  return g.connector === "shortcut" ? g.id.slice("shortcut:".length) : null;
+}

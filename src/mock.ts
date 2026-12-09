@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Dados de demonstração para rodar a interface no navegador, sem Tauri.
+
+import type { Api } from "./api";
+import type { Game, Snapshot } from "./types";
+
+const DAY = 86400;
+const now = Math.floor(Date.now() / 1000);
+const steam = (appid: number, title: string, lastPlayed?: number, playtime?: number): Game => {
+  const cdn = `https://shared.steamstatic.com/store_item_assets/steam/apps/${appid}`;
+  return {
+    id: `steam:${appid}`, connector: "steam", sourceLabel: "Steam", title, installed: true,
+    lastPlayed: lastPlayed ?? null, playtimeMinutes: playtime ?? null,
+    art: { portrait: `${cdn}/library_600x900.jpg`, landscape: `${cdn}/header.jpg`, hero: `${cdn}/library_hero.jpg`, logo: `${cdn}/logo.png` },
+  };
+};
+
+let games: Game[] = [
+  steam(1145350, "Hades II", now - 2 * DAY, 3240),
+  steam(2379780, "Balatro", now - DAY, 25),
+  steam(1086940, "Baldur's Gate 3", now - 7 * DAY, 7920),
+  steam(1091500, "Cyberpunk 2077", now - 21 * DAY, 5280),
+  steam(292030, "The Witcher 3: Wild Hunt", now - 60 * DAY, 12600),
+  steam(367520, "Hollow Knight", now - 90 * DAY, 2460),
+  steam(1030300, "Hollow Knight: Silksong"),
+  steam(413150, "Stardew Valley", now - 4 * DAY, 980),
+  steam(1245620, "ELDEN RING"),
+  steam(620, "Portal 2", now - 200 * DAY, 640),
+];
+let n = 0;
+
+export const mockApi: Api = {
+  async refresh(): Promise<Snapshot> {
+    return {
+      games: [...games].sort((a, b) => a.title.localeCompare(b.title)),
+      connectors: [
+        { id: "steam", label: "Steam", ok: true, games: games.filter((g) => g.connector === "steam").length },
+        { id: "shortcut", label: "Atalho", ok: true, games: games.filter((g) => g.connector === "shortcut").length },
+      ],
+    };
+  },
+  async launch(id) {
+    const g = games.find((x) => x.id === id);
+    if (g) g.lastPlayed = Math.floor(Date.now() / 1000);
+  },
+  async addShortcut(s) {
+    games.push({ id: `shortcut:demo${++n}`, connector: "shortcut", sourceLabel: "Atalho", title: s.title, installed: true, art: s.art ?? {} });
+  },
+  async removeShortcut(id) {
+    games = games.filter((g) => g.id !== `shortcut:${id}`);
+  },
+  async loadSettings() {
+    return JSON.parse(localStorage.getItem("hub-settings") ?? "{}");
+  },
+  async saveSettings(s) {
+    localStorage.setItem("hub-settings", JSON.stringify(s));
+  },
+  async pickExe() {
+    return "C:\\Jogos\\Exemplo\\jogo.exe";
+  },
+  imageUrl: (p) => p,
+};

@@ -1,0 +1,486 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Tela principal (base: Vitrine). Tudo que aparece vem do tema ativo:
+// blocos, abas, prateleiras, formato dos cartões e animações.
+
+import { api, shortcutLocalId, type Api } from "./api";
+import { setBackground, setBackgroundArt } from "./background";
+import { GLYPHS, startInput, type Action, type PadKind } from "./input";
+import { applyTokens, THEMES, type Source, type Theme } from "./theme";
+import type { ConnectorStatus, Game } from "./types";
+
+const ADD_ID = "__add_shortcut";
+type Overlay = null | "theme" | "details" | "add";
+
+interface Row { label: string; items: Game[] }
+
+const S = {
+  api: null as unknown as Api,
+  games: [] as Game[],
+  connectors: [] as ConnectorStatus[],
+  themeIdx: 0,
+  accentIdx: 0,
+  tab: 0,
+  row: 0,
+  col: 0,
+  rows: [] as Row[],
+  overlay: null as Overlay,
+  overlayFocus: 0,
+  pad: "none" as PadKind,
+};
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const theme = (): Theme => THEMES[S.themeIdx];
+const glyph = () => GLYPHS[S.pad === "playstation" ? "playstation" : "xbox"];
+
+// ---------- dados ----------
+
+function sourceGames(source: Source, limit?: number): Game[] {
+  let list: Game[];
+  if (source === "recent") list = S.games.filter((g) => g.lastPlayed).sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0));
+  else if (source === "installed") list = S.games.filter((g) => g.installed);
+  else if (source === "notInstalled") list = S.games.filter((g) => !g.installed);
+  else if (source === "all") list = S.games;
+  else list = S.games.filter((g) => g.connector === source.slice("connector:".length));
+  list = limit ? list.slice(0, limit) : list;
+  if (source === "connector:shortcut") {
+    list = [...list, { id: ADD_ID, connector: "shortcut", sourceLabel: "Atalho", title: "Adicionar atalho", installed: true, art: {} }];
+  }
+  return list;
+}
+
+function buildRows() {
+  const tab = theme().tabs[S.tab] ?? theme().tabs[0];
+  S.rows = tab.rows.map((r) => ({ label: r.label, items: sourceGames(r.source, r.limit) })).filter((r) => r.items.length);
+  S.row = Math.min(S.row, Math.max(0, S.rows.length - 1));
+  S.col = Math.min(S.col, Math.max(0, (S.rows[S.row]?.items.length ?? 1) - 1));
+}
+
+const focused = (): Game | null => S.rows[S.row]?.items[S.col] ?? null;
+
+async function refresh() {
+  try {
+    const snap = await S.api.refresh();
+    const keep = focused()?.id;
+    S.games = snap.games;
+    S.connectors = snap.connectors;
+    buildRows();
+    if (keep) {
+      const r = S.rows.findIndex((row) => row.items.some((g) => g.id === keep));
+      if (r >= 0) { S.row = r; S.col = S.rows[r].items.findIndex((g) => g.id === keep); }
+    }
+    render();
+  } catch (e) {
+    toast(`Erro ao ler a biblioteca: ${e}`);
+  }
+}
+
+// ---------- formatação ----------
+
+const rtf = new Intl.RelativeTimeFormat("pt-BR", { numeric: "auto" });
+function ago(ts?: number | null): string | null {
+  if (!ts) return null;
+  const days = Math.round((ts * 1000 - Date.now()) / 86400000);
+  if (days > -1) return "Hoje";
+  if (days > -30) return rtf.format(days, "day");
+  if (days > -365) return rtf.format(Math.round(days / 30), "month");
+  return rtf.format(Math.round(days / 365), "year");
+}
+const hours = (m?: number | null) => (m ? `${m < 60 ? `${m} min` : `${Math.round(m / 60)} h`} jogadas` : null);
+const gb = (b?: number | null) => (b ? `${(b / 1e9).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} GB` : null);
+const initials = (t: string) => t.split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+function hue(id: string) {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return h;
+}
+
+function img(url: string | null | undefined, cls: string): string {
+  if (!url) return "";
+  return `<img class="${cls}" src="${esc(S.api.imageUrl(url))}" alt="" loading="lazy" onerror="this.remove()">`;
+}
+
+// ---------- render ----------
+
+function render() {
+  const t = theme();
+  const app = $("#app");
+  app.dataset.blocks = t.layout.blocks.join(" ");
+  app.innerHTML = t.layout.blocks.map((b) => BLOCKS[b]()).join("");
+  bindPointer();
+  update();
+  renderOverlay();
+  tickClock();
+}
+
+const BLOCKS: Record<string, () => string> = {
+  header: () => {
+    const g = glyph();
+    const tabs = theme().tabs;
+    const status = S.connectors.filter((c) => !c.ok).map((c) => `${c.label}: ${c.message}`).join(" · ");
+    return `<header class="hd">
+      <div class="brand">OmniGaming Hub</div>
+      <nav class="tabs">${tabs.length > 1 ? `<kbd>${g.lb}</kbd>` : ""}${tabs
+        .map((tb, i) => `<span class="tab${i === S.tab ? " on" : ""}" data-tab="${i}">${esc(tb.name)}</span>`)
+        .join("")}${tabs.length > 1 ? `<kbd>${g.rb}</kbd>` : ""}</nav>
+      <div class="status">
+        ${status ? `<span class="warn" title="${esc(status)}">⚠ ${esc(status)}</span>` : ""}
+        <span>${S.pad === "none" ? "Sem controle" : S.pad === "playstation" ? "DualSense conectado" : "Controle conectado"}</span>
+        <span class="pill" data-open="theme"><kbd>${g.menu}</kbd> Temas</span>
+        <span class="clock" id="clock"></span>
+      </div>
+    </header>`;
+  },
+  hero: () => `<section class="hero" id="hero"></section>`,
+  shelves: () => `<section class="shelves"><div class="shelf-wrap" id="shelf-wrap">${S.rows
+    .map(
+      (r, ri) => `<div class="row" data-row="${ri}">
+        ${theme().layout.shelves.labels ? `<h2>${esc(r.label)}</h2>` : ""}
+        <div class="track">${r.items.map((g, ci) => card(g, ri, ci)).join("")}</div>
+      </div>`,
+    )
+    .join("")}${S.rows.length ? "" : emptyState()}</div></section>`,
+  footer: () => {
+    const g = glyph();
+    return `<footer class="ft">
+      <span><kbd class="round">${g.a}</kbd>Jogar</span>
+      <span><kbd class="round">${g.y}</kbd>Detalhes</span>
+      ${theme().tabs.length > 1 ? `<span><kbd>${g.lb} ${g.rb}</kbd>Trocar aba</span>` : ""}
+      <span><kbd>${g.menu}</kbd>Temas</span>
+      <span class="dim">${S.games.length} jogos · ${S.connectors.filter((c) => c.ok).map((c) => c.label).join(", ")}</span>
+    </footer>`;
+  },
+};
+
+function emptyState() {
+  return `<div class="empty"><h2>Nenhum jogo encontrado</h2><p>Instale a Steam ou adicione um atalho na aba Biblioteca.</p></div>`;
+}
+
+function card(g: Game, ri: number, ci: number): string {
+  if (g.id === ADD_ID) {
+    return `<button class="card add" data-r="${ri}" data-c="${ci}" aria-label="Adicionar atalho"><span class="plus">+</span><span class="label">Adicionar atalho</span></button>`;
+  }
+  const kind = theme().layout.shelves.card;
+  const art = kind === "portrait" ? g.art.portrait : g.art.landscape;
+  return `<button class="card${g.installed ? "" : " ghost"}" data-r="${ri}" data-c="${ci}" aria-label="${esc(g.title)}" style="--h:${hue(g.id)}">
+    <span class="fallback">${esc(initials(g.title))}</span>
+    ${img(art, "art")}
+    <span class="badge">${esc(g.sourceLabel)}</span>
+    <span class="label">${esc(g.title)}</span>
+  </button>`;
+}
+
+/** Atualiza só o que muda com o foco, sem recriar a tela. */
+function update() {
+  document.querySelectorAll(".card.focus").forEach((e) => e.classList.remove("focus"));
+  document.querySelectorAll(".row").forEach((e) => e.classList.toggle("on", Number((e as HTMLElement).dataset.row) === S.row));
+  const rowEl = document.querySelector<HTMLElement>(`.row[data-row="${S.row}"]`);
+  const wrap = document.getElementById("shelf-wrap");
+  if (rowEl && wrap) {
+    wrap.style.transform = `translateY(${-rowEl.offsetTop}px)`;
+    const cardEl = rowEl.querySelector<HTMLElement>(`.card[data-c="${S.col}"]`);
+    cardEl?.classList.add("focus");
+    const track = rowEl.querySelector<HTMLElement>(".track")!;
+    const step = theme().layout.shelves.cardWidth + theme().layout.shelves.gap;
+    const room = track.parentElement!.clientWidth - 128 - step * 0.6;
+    track.style.transform = `translateX(${-Math.max(0, (S.col + 1) * step - room)}px)`;
+  }
+  updateHero();
+  const g = focused();
+  setBackgroundArt(g && g.id !== ADD_ID ? (g.art.hero ?? g.art.landscape ? S.api.imageUrl((g.art.hero ?? g.art.landscape)!) : null) : null);
+}
+
+function updateHero() {
+  const hero = document.getElementById("hero");
+  if (!hero) return;
+  const g = focused();
+  const gl = glyph();
+  const L = theme().layout.hero;
+  if (!g || g.id === ADD_ID) {
+    hero.innerHTML = `<div class="info"><h1>${g ? "Adicionar atalho" : "OmniGaming Hub"}</h1>
+      <p class="desc">${g ? "Coloque qualquer jogo ou emulador na sua biblioteca, mesmo fora de uma loja." : "Sua biblioteca aparece aqui."}</p>
+      ${g ? `<div class="actions"><button class="btn primary" data-act="a"><kbd class="round">${gl.a}</kbd>Adicionar</button></div>` : ""}</div>`;
+    return;
+  }
+  const meta = [ago(g.lastPlayed), hours(g.playtimeMinutes)].filter(Boolean).join(" · ");
+  const desc = g.installed ? ["Instalado", gb(g.sizeBytes)].filter(Boolean).join(" · ") : "Não instalado: a loja vai baixar ao jogar";
+  const art = L.art === "hero" ? g.art.hero ?? g.art.landscape : g.art.landscape;
+  hero.innerHTML = `
+    <div class="hero-art" style="--h:${hue(g.id)}"><span class="fallback">${esc(initials(g.title))}</span>${img(art, "art")}</div>
+    <div class="info">
+      <div class="meta"><span class="src">${esc(g.sourceLabel)}</span>${meta ? `<span>${esc(meta)}</span>` : ""}</div>
+      ${g.art.logo ? `<div class="logo-slot">${img(g.art.logo, "logo")}<h1 class="title-under">${esc(g.title)}</h1></div>` : `<h1>${esc(g.title)}</h1>`}
+      ${L.showDescription ? `<p class="desc">${esc(desc)}</p>` : ""}
+      <div class="actions">
+        <button class="btn primary" data-act="a"><kbd class="round">${gl.a}</kbd>${S.tab === 0 && S.row === 0 && g.lastPlayed ? "Continuar" : "Jogar"}</button>
+        <button class="btn" data-act="y"><kbd class="round">${gl.y}</kbd>Detalhes</button>
+      </div>
+    </div>`;
+  // Se a logo carregar, esconde o título em texto (fica como texto acessível).
+  const logo = hero.querySelector<HTMLImageElement>("img.logo");
+  if (logo) logo.onload = () => hero.querySelector(".title-under")?.classList.add("sr");
+}
+
+// ---------- overlays ----------
+
+function renderOverlay() {
+  const o = $("#overlay");
+  o.className = S.overlay ? "open" : "";
+  if (!S.overlay) { o.innerHTML = ""; return; }
+  const gl = glyph();
+  if (S.overlay === "theme") {
+    const t = theme();
+    o.innerHTML = `<div class="dialog" role="dialog" aria-label="Personalizar tema">
+      <div class="dlg-head"><h2>Personalizar tema</h2><span>← → tema · ↑ ↓ cor de destaque</span></div>
+      <div class="themes">${THEMES.map(
+        (x, i) => `<button class="theme-card${i === S.themeIdx ? " on" : ""}" data-theme="${i}" style="background:${x.tokens.panel};color:${x.tokens.text}">
+          <span class="mini" style="background:${x.tokens.bg}">${miniLayout(x)}</span>
+          <b>${esc(x.name)}</b><small>${describe(x)}</small></button>`,
+      ).join("")}</div>
+      <div class="accents"><span>Cor de destaque</span>${t.accents
+        .map((a, i) => `<button class="swatch${i === S.accentIdx ? " on" : ""}" data-accent="${i}" style="background:${a.c}" aria-label="${esc(a.name)}"></button>`)
+        .join("")}<span class="dim push"><kbd class="round">${gl.b}</kbd> Fechar</span></div>
+    </div>`;
+  } else if (S.overlay === "details") {
+    const g = focused()!;
+    const lines = [
+      ["Origem", g.sourceLabel],
+      ["Último acesso", ago(g.lastPlayed) ?? "Nunca"],
+      ["Tempo de jogo", hours(g.playtimeMinutes) ?? "Sem registro"],
+      ["Tamanho", gb(g.sizeBytes) ?? "Desconhecido"],
+      ["Situação", g.installed ? "Instalado" : "Não instalado"],
+    ];
+    o.innerHTML = `<div class="dialog narrow" role="dialog" aria-label="Detalhes">
+      <h2>${esc(g.title)}</h2>
+      <dl>${lines.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
+      <div class="col-actions">
+        <button class="btn primary nav" data-do="play">Jogar</button>
+        ${shortcutLocalId(g) ? `<button class="btn nav" data-do="remove">Remover atalho</button>` : ""}
+        <button class="btn nav" data-do="close">Voltar</button>
+      </div></div>`;
+  } else if (S.overlay === "add") {
+    o.innerHTML = `<form class="dialog narrow" role="dialog" aria-label="Adicionar atalho" id="add-form">
+      <h2>Adicionar atalho</h2>
+      <label>Nome<input class="nav" name="title" required autocomplete="off" placeholder="Ex.: Age of Empires II"></label>
+      <label>Executável<span class="pick"><input class="nav" name="exe" required placeholder="C:\\Jogos\\...\\jogo.exe"><button type="button" class="btn nav" data-do="browse">Procurar…</button></span></label>
+      <label>Argumentos (opcional)<input class="nav" name="args" autocomplete="off" placeholder="-windowed"></label>
+      <label>Capa vertical (URL ou arquivo, opcional)<input class="nav" name="portrait" autocomplete="off"></label>
+      <div class="row-actions"><button type="submit" class="btn primary nav">Salvar</button><button type="button" class="btn nav" data-do="close">Cancelar</button></div>
+    </form>`;
+    $<HTMLFormElement>("#add-form").onsubmit = (e) => { e.preventDefault(); saveShortcut(); };
+  }
+  o.querySelectorAll<HTMLElement>("[data-do]").forEach((b) => (b.onclick = () => overlayDo(b.dataset.do!)));
+  o.querySelectorAll<HTMLElement>("[data-theme]").forEach((b) => (b.onclick = () => pickTheme(Number(b.dataset.theme))));
+  o.querySelectorAll<HTMLElement>("[data-accent]").forEach((b) => (b.onclick = () => pickAccent(Number(b.dataset.accent))));
+  focusOverlayItem();
+}
+
+function miniLayout(t: Theme): string {
+  const parts = t.layout.blocks.map((b) => {
+    if (b === "hero") return `<i class="m-hero" style="background:${t.accents[0].c}"></i>`;
+    if (b === "shelves") return `<i class="m-shelf ${t.layout.shelves.card}" style="--c:${t.tokens.panel}"></i>`;
+    return `<i class="m-bar" style="background:${t.tokens.panel}"></i>`;
+  });
+  return parts.join("");
+}
+
+function describe(t: Theme): string {
+  const bg = { none: "fundo fixo", drift: "fundo animado", particles: "partículas", "art-blur": "arte do jogo no fundo" }[t.animation.background];
+  return `${t.layout.shelves.card === "portrait" ? "capas verticais" : "cartões largos"} · ${bg}`;
+}
+
+const overlayItems = () => Array.from(document.querySelectorAll<HTMLElement>("#overlay .nav"));
+function focusOverlayItem() {
+  const items = overlayItems();
+  if (!items.length) return;
+  S.overlayFocus = Math.max(0, Math.min(items.length - 1, S.overlayFocus));
+  items[S.overlayFocus].focus();
+}
+
+function openOverlay(o: Overlay) {
+  S.overlay = o;
+  S.overlayFocus = 0;
+  renderOverlay();
+}
+
+function closeOverlay() {
+  S.overlay = null;
+  renderOverlay();
+  $("#app").focus();
+}
+
+async function overlayDo(what: string) {
+  const g = focused();
+  if (what === "close") closeOverlay();
+  else if (what === "play" && g) { closeOverlay(); play(g); }
+  else if (what === "remove" && g) {
+    const id = shortcutLocalId(g);
+    if (id) await S.api.removeShortcut(id);
+    closeOverlay();
+    toast(`${g.title} removido`);
+    await refresh();
+  } else if (what === "browse") {
+    const path = await S.api.pickExe();
+    if (path) {
+      const f = $<HTMLFormElement>("#add-form");
+      (f.elements.namedItem("exe") as HTMLInputElement).value = path;
+      const title = f.elements.namedItem("title") as HTMLInputElement;
+      if (!title.value) title.value = path.split(/[\\/]/).pop()!.replace(/\.(exe|bat|lnk|url)$/i, "");
+    }
+  }
+}
+
+async function saveShortcut() {
+  const f = $<HTMLFormElement>("#add-form");
+  const v = (n: string) => (f.elements.namedItem(n) as HTMLInputElement).value.trim();
+  if (!v("title") || !v("exe")) { toast("Preencha nome e executável"); return; }
+  try {
+    await S.api.addShortcut({
+      title: v("title"),
+      exe: v("exe"),
+      args: v("args") ? v("args").match(/"[^"]*"|\S+/g)!.map((a) => a.replace(/^"|"$/g, "")) : [],
+      art: v("portrait") ? { portrait: v("portrait") } : {},
+    });
+    closeOverlay();
+    toast(`${v("title")} adicionado`);
+    await refresh();
+  } catch (e) {
+    toast(`Não foi possível salvar: ${e}`);
+  }
+}
+
+// ---------- ações ----------
+
+async function play(g: Game) {
+  if (g.id === ADD_ID) { openOverlay("add"); return; }
+  toast(`Abrindo ${g.title}…`);
+  try {
+    await S.api.launch(g.id);
+  } catch (e) {
+    toast(`Não foi possível abrir: ${e}`);
+  }
+}
+
+function pickTheme(i: number) {
+  S.themeIdx = (i + THEMES.length) % THEMES.length;
+  S.accentIdx = 0;
+  S.tab = 0; S.row = 0; S.col = 0;
+  applyTheme();
+}
+
+function pickAccent(i: number) {
+  const n = theme().accents.length;
+  S.accentIdx = (i + n) % n;
+  applyTheme();
+}
+
+function applyTheme() {
+  const t = theme();
+  applyTokens(t, t.accents[S.accentIdx] ?? t.accents[0]);
+  setBackground(t);
+  buildRows();
+  render();
+  void S.api.saveSettings({ theme: t.id, accent: S.accentIdx });
+}
+
+function onAction(a: Action) {
+  if (S.overlay === "theme") {
+    if (a === "left" || a === "right") pickTheme(S.themeIdx + (a === "right" ? 1 : -1));
+    else if (a === "up" || a === "down") pickAccent(S.accentIdx + (a === "down" ? 1 : -1));
+    else if (a === "a" || a === "b" || a === "menu") closeOverlay();
+    return;
+  }
+  if (S.overlay) {
+    if (a === "b") closeOverlay();
+    else if (a === "up" || a === "left") { S.overlayFocus--; focusOverlayItem(); }
+    else if (a === "down" || a === "right") { S.overlayFocus++; focusOverlayItem(); }
+    else if (a === "a") {
+      const el = overlayItems()[S.overlayFocus];
+      if (el && el.tagName === "BUTTON") el.click();
+    }
+    return;
+  }
+  const row = S.rows[S.row];
+  const g = focused();
+  switch (a) {
+    case "left": S.col = Math.max(0, S.col - 1); break;
+    case "right": S.col = Math.min((row?.items.length ?? 1) - 1, S.col + 1); break;
+    case "up": case "down": {
+      const r = Math.max(0, Math.min(S.rows.length - 1, S.row + (a === "up" ? -1 : 1)));
+      if (r !== S.row) { S.row = r; S.col = Math.min(S.col, S.rows[r].items.length - 1); }
+      break;
+    }
+    case "lb": case "rb": {
+      const n = theme().tabs.length;
+      if (n < 2) return;
+      S.tab = (S.tab + (a === "rb" ? 1 : n - 1)) % n;
+      S.row = 0; S.col = 0;
+      buildRows();
+      render();
+      return;
+    }
+    case "a": if (g) play(g); return;
+    case "y": if (g && g.id !== ADD_ID) openOverlay("details"); return;
+    case "menu": openOverlay("theme"); return;
+    case "view": void refresh(); toast("Biblioteca atualizada"); return;
+    default: return;
+  }
+  update();
+}
+
+function bindPointer() {
+  document.querySelectorAll<HTMLElement>(".card").forEach((c) => {
+    c.onclick = () => {
+      const r = Number(c.dataset.r), col = Number(c.dataset.c);
+      if (r === S.row && col === S.col) onAction("a");
+      else { S.row = r; S.col = col; update(); }
+    };
+  });
+  document.querySelectorAll<HTMLElement>("[data-tab]").forEach((t) => {
+    t.onclick = () => { S.tab = Number(t.dataset.tab); S.row = 0; S.col = 0; buildRows(); render(); };
+  });
+  document.querySelectorAll<HTMLElement>("[data-open]").forEach((t) => (t.onclick = () => openOverlay("theme")));
+  const hero = document.getElementById("hero");
+  if (hero) hero.onclick = (e) => {
+    const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
+    if (act) onAction(act as Action);
+  };
+}
+
+let toastTimer = 0;
+export function toast(msg: string) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => t.classList.remove("on"), 2600);
+}
+
+function tickClock() {
+  const c = document.getElementById("clock");
+  if (c) c.textContent = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+
+export async function start() {
+  S.api = await api;
+  const saved = await S.api.loadSettings().catch(() => ({}) as Record<string, unknown>);
+  const ti = THEMES.findIndex((t) => t.id === saved.theme);
+  if (ti >= 0) S.themeIdx = ti;
+  if (typeof saved.accent === "number") S.accentIdx = Math.min(saved.accent, theme().accents.length - 1);
+  const t = theme();
+  applyTokens(t, t.accents[S.accentIdx]);
+  setBackground(t);
+  render();
+  startInput({
+    onAction,
+    onPadChange: (kind) => { S.pad = kind; if (!S.overlay) render(); },
+  });
+  setInterval(tickClock, 10_000);
+  // Ao voltar de um jogo, relê a biblioteca (último acesso, novos instalados).
+  let last = 0;
+  window.addEventListener("focus", () => { if (Date.now() - last > 5000) { last = Date.now(); void refresh(); } });
+  addEventListener("resize", () => update());
+  await refresh();
+  tickClock();
+}

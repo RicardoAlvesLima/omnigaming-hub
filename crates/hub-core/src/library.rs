@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+
+use serde::Serialize;
+
+use crate::connector::Connector;
+use crate::connectors::shortcuts::ShortcutsConnector;
+use crate::connectors::steam::SteamConnector;
+use crate::model::Game;
+
+/// Situação de cada conector na última leitura, para a interface mostrar.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorStatus {
+    pub id: String,
+    pub label: String,
+    pub ok: bool,
+    pub games: usize,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub games: Vec<Game>,
+    pub connectors: Vec<ConnectorStatus>,
+}
+
+/// Junta os jogos de todos os conectores.
+pub struct Library {
+    connectors: Vec<Arc<dyn Connector>>,
+    cache: RwLock<Vec<Game>>,
+}
+
+impl Library {
+    pub fn new(connectors: Vec<Arc<dyn Connector>>) -> Self {
+        Self { connectors, cache: RwLock::new(vec![]) }
+    }
+
+    /// Conectores da v1: Steam detectada no sistema e atalhos em `config_dir`.
+    pub fn with_defaults(config_dir: impl Into<PathBuf>) -> (Self, Arc<SteamConnector>, Arc<ShortcutsConnector>) {
+        let steam = Arc::new(SteamConnector::detect());
+        let shortcuts = Arc::new(ShortcutsConnector::new(config_dir.into().join("shortcuts.json")));
+        let lib = Self::new(vec![steam.clone(), shortcuts.clone()]);
+        (lib, steam, shortcuts)
+    }
+
+    pub fn refresh(&self) -> Snapshot {
+        let mut games = Vec::new();
+        let mut status = Vec::new();
+        for c in &self.connectors {
+            match c.scan() {
+                Ok(found) => {
+                    status.push(ConnectorStatus {
+                        id: c.id().into(),
+                        label: c.label().into(),
+                        ok: true,
+                        games: found.len(),
+                        message: None,
+                    });
+                    games.extend(found);
+                }
+                Err(e) => status.push(ConnectorStatus {
+                    id: c.id().into(),
+                    label: c.label().into(),
+                    ok: false,
+                    games: 0,
+                    message: Some(e.to_string()),
+                }),
+            }
+        }
+        games.sort_by_key(|g| g.title.to_lowercase());
+        *self.cache.write().unwrap() = games.clone();
+        Snapshot { games, connectors: status }
+    }
+
+    pub fn find(&self, id: &str) -> Option<Game> {
+        self.cache.read().unwrap().iter().find(|g| g.id == id).cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connector::ConnectorError;
+    use crate::model::{Art, LaunchSpec};
+
+    struct Fake(&'static str, Result<Vec<&'static str>, ()>);
+    impl Connector for Fake {
+        fn id(&self) -> &'static str { self.0 }
+        fn label(&self) -> &'static str { self.0 }
+        fn scan(&self) -> Result<Vec<Game>, ConnectorError> {
+            match &self.1 {
+                Err(()) => Err(ConnectorError::NotFound(self.0.into())),
+                Ok(titles) => Ok(titles
+                    .iter()
+                    .map(|t| Game {
+                        id: format!("{}:{t}", self.0),
+                        connector: self.0.into(),
+                        source_label: self.0.into(),
+                        title: (*t).into(),
+                        installed: true,
+                        size_bytes: None,
+                        last_played: None,
+                        playtime_minutes: None,
+                        art: Art::default(),
+                        launch: LaunchSpec::Uri { uri: "steam://x".into() },
+                    })
+                    .collect()),
+            }
+        }
+    }
+
+    #[test]
+    fn one_broken_connector_does_not_hide_the_others() {
+        let lib = Library::new(vec![Arc::new(Fake("a", Ok(vec!["zeta", "Alfa"]))), Arc::new(Fake("b", Err(())))]);
+        let snap = lib.refresh();
+        assert_eq!(snap.games.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["Alfa", "zeta"]);
+        assert!(snap.connectors[0].ok);
+        assert!(!snap.connectors[1].ok);
+        assert!(lib.find("a:zeta").is_some());
+    }
+}

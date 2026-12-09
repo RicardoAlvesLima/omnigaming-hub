@@ -1,0 +1,30 @@
+{
+  "id": "poster",
+  "name": "Pôster",
+  "tokens": {
+    "bg": "#15101F", "panel": "#2A2140", "foot": "#0E0A16", "text": "#F3EEFF", "muted": "#C7BCE0",
+    "body": "#D8CFEE", "dim": "#9A8DB8", "line": "#4A3D6A",
+    "fontDisplay": "Bahnschrift, 'Segoe UI Variable Display', 'Segoe UI', sans-serif",
+    "fontBody": "'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif",
+    "radius": 10
+  },
+  "accents": [
+    { "name": "Menta", "c": "#6EF0C2", "on": "#120C1C" },
+    { "name": "Rosa", "c": "#FF7AB8", "on": "#120C1C" },
+    { "name": "Ouro", "c": "#FFD36E", "on": "#120C1C" }
+  ],
+  "layout": {
+    "blocks": ["header", "shelves", "footer"],
+    "hero": { "height": 0, "art": "hero", "showDescription": false },
+    "shelves": { "card": "portrait", "cardWidth": 200, "gap": 26, "labels": true }
+  },
+  "animation": { "focus": "lift", "background": "art-blur", "speed": 220 },
+  "tabs": [
+    { "name": "Recentes", "rows": [
+      { "label": "Continuar jogando", "source": "recent", "limit": 12 },
+      { "label": "Todos os jogos", "source": "all" }
+    ] },
+    { "name": "Steam", "rows": [{ "label": "Steam", "source": "connector:steam" }] },
+    { "name": "Atalhos", "rows": [{ "label": "Meus atalhos", "source": "connector:shortcut" }] }
+  ]
+}

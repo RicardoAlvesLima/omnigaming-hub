@@ -1,0 +1,35 @@
+{
+  "id": "vitrine",
+  "name": "Vitrine",
+  "tokens": {
+    "bg": "#13233A", "panel": "#22395A", "foot": "#0F1D31", "text": "#EAF0F7", "muted": "#B9C7D8",
+    "body": "#C9D5E3", "dim": "#8FA3BC", "line": "#3A5578",
+    "fontDisplay": "Bahnschrift, 'Segoe UI Variable Display', 'Segoe UI', sans-serif",
+    "fontBody": "'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif",
+    "radius": 14
+  },
+  "accents": [
+    { "name": "Âmbar", "c": "#FFC845", "on": "#101820" },
+    { "name": "Ciano", "c": "#5CD6F5", "on": "#101820" },
+    { "name": "Coral", "c": "#FF8A75", "on": "#101820" },
+    { "name": "Lima", "c": "#A6E36B", "on": "#101820" }
+  ],
+  "layout": {
+    "blocks": ["header", "hero", "shelves", "footer"],
+    "hero": { "height": 360, "art": "hero", "showDescription": true },
+    "shelves": { "card": "landscape", "cardWidth": 300, "gap": 22, "labels": true }
+  },
+  "animation": { "focus": "scale", "background": "drift", "speed": 160 },
+  "tabs": [
+    { "name": "Início", "rows": [
+      { "label": "Continuar jogando", "source": "recent", "limit": 12 },
+      { "label": "Instalados neste PC", "source": "installed" },
+      { "label": "Atalhos", "source": "connector:shortcut" }
+    ] },
+    { "name": "Biblioteca", "rows": [
+      { "label": "Steam", "source": "connector:steam" },
+      { "label": "Atalhos", "source": "connector:shortcut" },
+      { "label": "Não instalados", "source": "notInstalled" }
+    ] }
+  ]
+}
