@@ -1,14 +1,15 @@
 name: CI
 
+# Rápido: roda a cada push e PR, só testes e checagem de tipos (~2 min).
+# Os instaladores ficam no workflow "Instaladores", disparado à mão ou por tag.
 on:
   push:
     branches: [main]
   pull_request:
-  workflow_dispatch:
 
 jobs:
   core:
-    name: Testes do núcleo
+    name: Testes do núcleo e interface
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,51 +20,3 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run build
-
-  windows:
-    name: Build Windows
-    runs-on: windows-latest
-    needs: core
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
-      - run: npm ci
-      - run: cargo test -p hub-core
-      - run: npx tauri build --bundles nsis,msi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: omnigaming-hub-windows
-          path: |
-            target/release/bundle/nsis/*.exe
-            target/release/bundle/msi/*.msi
-          if-no-files-found: error
-
-  linux:
-    name: Build Linux
-    # 22.04 para o pacote rodar também em distros um pouco mais antigas (glibc 2.35)
-    runs-on: ubuntu-22.04
-    needs: core
-    steps:
-      - uses: actions/checkout@v4
-      - name: Dependências do sistema
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
-            libayatana-appindicator3-dev librsvg2-dev rpm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
-      - run: npm ci
-      - run: npx tauri build --bundles deb,rpm,appimage
-      - uses: actions/upload-artifact@v4
-        with:
-          name: omnigaming-hub-linux
-          path: |
-            target/release/bundle/deb/*.deb
-            target/release/bundle/rpm/*.rpm
-            target/release/bundle/appimage/*.AppImage
-          if-no-files-found: error

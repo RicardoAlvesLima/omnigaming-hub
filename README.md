@@ -47,12 +47,22 @@ Depois:
 git clone https://github.com/RicardoAlvesLima/omnigaming-hub
 cd omnigaming-hub
 npm install
-npm run tauri dev      # abre o app em modo de desenvolvimento
-npm run tauri build    # gera o instalador em target\release\bundle
+npm run app            # modo dev: abre o app e recarrega sozinho
 ```
 
-Cada push na `main` também gera os instaladores pelo GitHub Actions (aba *Actions*):
-artefato `omnigaming-hub-windows` (.exe e .msi) e `omnigaming-hub-linux` (.deb, .rpm e AppImage).
+## Ciclo rápido de teste
+
+| Quero testar... | Comando | Tempo |
+|---|---|---|
+| Só visual (temas, layout, navegação) | `npm run dev` e abrir `http://localhost:1420` no navegador | instantâneo, com jogos de demonstração |
+| O app de verdade, mexendo no código | `npm run app` | 1ª vez ~5 min; depois a interface recarrega na hora e mudanças em Rust recompilam em ~2 s |
+| Um executável para levar a outro PC | `npm run app:rapido` | gera `target/debug/omnigaming-hub(.exe)` sem instalador |
+| Instaladores finais | `npm run tauri build`, ou no GitHub: aba *Actions* > *Instaladores* > *Run workflow* | 10 a 15 min |
+
+No GitHub, cada push roda só os testes (~2 min). Os instaladores saem no workflow
+*Instaladores*: dispare à mão (escolhendo Windows, Linux ou ambos; o AppImage é
+opcional porque é o mais lento) ou crie uma tag `v0.x.y`. Os pacotes ficam nos artefatos
+`omnigaming-hub-windows` (.exe e .msi) e `omnigaming-hub-linux` (.deb, .rpm e AppImage).
 
 ## Rodar no Linux
 
@@ -71,11 +81,8 @@ Para compilar no Linux (Ubuntu/Debian):
 ```bash
 sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
 npm install
-npm run tauri dev
+npm run app
 ```
-
-Para mexer só na interface sem Rust: `npm run dev` e abra `http://localhost:1420`
-no navegador. Ela usa jogos de demonstração.
 
 ## Estrutura
 

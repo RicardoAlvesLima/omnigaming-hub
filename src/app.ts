@@ -191,35 +191,98 @@ function update() {
   setBackgroundArt(g && g.id !== ADD_ID ? (g.art.hero ?? g.art.landscape ? S.api.imageUrl((g.art.hero ?? g.art.landscape)!) : null) : null);
 }
 
+// Imagens já carregadas (ou que falharam), para trocar sem piscar.
+const loaded = new Map<string, boolean>();
+function preload(url: string): Promise<boolean> {
+  const known = loaded.get(url);
+  if (known !== undefined) return Promise.resolve(known);
+  return new Promise((done) => {
+    const im = new Image();
+    im.onload = () => { loaded.set(url, true); done(true); };
+    im.onerror = () => { loaded.set(url, false); done(false); };
+    im.src = url;
+  });
+}
+
+let heroToken = 0;
+/**
+ * O destaque é montado uma vez por render() e aqui só trocamos textos e imagens.
+ * Imagem nova só entra depois de carregada, com fade cruzado entre duas camadas:
+ * recriar o HTML a cada movimento fazia a tela piscar.
+ */
 function updateHero() {
   const hero = document.getElementById("hero");
   if (!hero) return;
+  if (!hero.firstElementChild) {
+    hero.innerHTML = `
+      <div class="hero-art"><span class="fallback"></span><img class="layer" alt=""><img class="layer" alt=""></div>
+      <div class="info">
+        <div class="meta"><span class="src"></span><span class="when"></span></div>
+        <div class="title-slot"><img class="logo" alt=""><h1></h1></div>
+        <p class="desc"></p>
+        <div class="actions">
+          <button class="btn primary" data-act="a"><kbd class="round"></kbd><span class="lbl"></span></button>
+          <button class="btn second" data-act="y"><kbd class="round"></kbd>Detalhes</button>
+        </div>
+      </div>`;
+  }
+  const q = <T extends HTMLElement = HTMLElement>(sel: string) => hero.querySelector<T>(sel)!;
   const g = focused();
   const gl = glyph();
   const L = theme().layout.hero;
-  if (!g || g.id === ADD_ID) {
-    hero.innerHTML = `<div class="info"><h1>${g ? "Adicionar atalho" : "OmniGaming Hub"}</h1>
-      <p class="desc">${g ? "Coloque qualquer jogo ou emulador na sua biblioteca, mesmo fora de uma loja." : "Sua biblioteca aparece aqui."}</p>
-      ${g ? `<div class="actions"><button class="btn primary" data-act="a"><kbd class="round">${gl.a}</kbd>Adicionar</button></div>` : ""}</div>`;
-    return;
+  const isAdd = !g || g.id === ADD_ID;
+  const token = ++heroToken;
+
+  hero.classList.toggle("no-game", isAdd);
+  q(".src").textContent = isAdd ? "" : g!.sourceLabel;
+  q(".when").textContent = isAdd ? "" : [ago(g!.lastPlayed), hours(g!.playtimeMinutes)].filter(Boolean).join(" · ");
+  q("h1").textContent = !g ? "OmniGaming Hub" : g.title;
+  const desc = !g ? "Sua biblioteca aparece aqui."
+    : isAdd ? "Coloque qualquer jogo ou emulador na sua biblioteca, mesmo fora de uma loja."
+    : g.installed ? ["Instalado", gb(g.sizeBytes)].filter(Boolean).join(" · ") : "Não instalado: a loja vai baixar ao jogar";
+  q(".desc").textContent = desc;
+  q(".desc").hidden = !isAdd && !L.showDescription;
+  q(".actions").hidden = !g;
+  q(".primary kbd").textContent = gl.a;
+  q(".second kbd").textContent = gl.y;
+  q(".second").hidden = isAdd;
+  q(".lbl").textContent = isAdd ? "Adicionar" : S.tab === 0 && S.row === 0 && g!.lastPlayed ? "Continuar" : "Jogar";
+
+  // arte
+  const art = q(".hero-art");
+  art.style.setProperty("--h", String(g ? hue(g.id) : 210));
+  q(".hero-art .fallback").textContent = g && !isAdd ? initials(g.title) : "+";
+  const raw = isAdd ? null : L.art === "hero" ? g!.art.hero ?? g!.art.landscape : g!.art.landscape;
+  const url = raw ? S.api.imageUrl(raw) : null;
+  const layers = art.querySelectorAll<HTMLImageElement>("img.layer");
+  const shown = Array.from(layers).find((l) => l.classList.contains("on"));
+  if (!url) layers.forEach((l) => l.classList.remove("on"));
+  else if (shown?.dataset.src !== url) {
+    void preload(url).then((ok) => {
+      if (token !== heroToken) return; // o foco já mudou de novo
+      const next = Array.from(layers).find((l) => l !== shown)!;
+      if (!ok) { layers.forEach((l) => l.classList.remove("on")); return; }
+      next.dataset.src = url;
+      next.src = url;
+      next.classList.add("on");
+      shown?.classList.remove("on");
+    });
   }
-  const meta = [ago(g.lastPlayed), hours(g.playtimeMinutes)].filter(Boolean).join(" · ");
-  const desc = g.installed ? ["Instalado", gb(g.sizeBytes)].filter(Boolean).join(" · ") : "Não instalado: a loja vai baixar ao jogar";
-  const art = L.art === "hero" ? g.art.hero ?? g.art.landscape : g.art.landscape;
-  hero.innerHTML = `
-    <div class="hero-art" style="--h:${hue(g.id)}"><span class="fallback">${esc(initials(g.title))}</span>${img(art, "art")}</div>
-    <div class="info">
-      <div class="meta"><span class="src">${esc(g.sourceLabel)}</span>${meta ? `<span>${esc(meta)}</span>` : ""}</div>
-      ${g.art.logo ? `<div class="logo-slot">${img(g.art.logo, "logo")}<h1 class="title-under">${esc(g.title)}</h1></div>` : `<h1>${esc(g.title)}</h1>`}
-      ${L.showDescription ? `<p class="desc">${esc(desc)}</p>` : ""}
-      <div class="actions">
-        <button class="btn primary" data-act="a"><kbd class="round">${gl.a}</kbd>${S.tab === 0 && S.row === 0 && g.lastPlayed ? "Continuar" : "Jogar"}</button>
-        <button class="btn" data-act="y"><kbd class="round">${gl.y}</kbd>Detalhes</button>
-      </div>
-    </div>`;
-  // Se a logo carregar, esconde o título em texto (fica como texto acessível).
-  const logo = hero.querySelector<HTMLImageElement>("img.logo");
-  if (logo) logo.onload = () => hero.querySelector(".title-under")?.classList.add("sr");
+
+  // logo: só aparece se carregar; enquanto isso, o título em texto fica no lugar
+  const logo = q<HTMLImageElement>("img.logo");
+  const logoUrl = !isAdd && g!.art.logo ? S.api.imageUrl(g!.art.logo) : null;
+  const showLogo = (on: boolean) => { hero.classList.toggle("has-logo", on); };
+  if (!logoUrl) showLogo(false);
+  else if (loaded.get(logoUrl)) { logo.src = logoUrl; showLogo(true); }
+  else {
+    showLogo(false);
+    void preload(logoUrl).then((ok) => {
+      if (token !== heroToken || !ok) return;
+      logo.src = logoUrl;
+      showLogo(true);
+    });
+  }
 }
 
 // ---------- overlays ----------

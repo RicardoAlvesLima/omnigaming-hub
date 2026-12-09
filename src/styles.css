@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
+[hidden] { display: none !important; }
    Visual base da Vitrine. Cores, fontes, tamanhos e velocidades vêm das variáveis do tema. */
 
 * { box-sizing: border-box; }
@@ -41,11 +42,19 @@ kbd.round { display: inline-flex; align-items: center; justify-content: center; 
 .hero-art { flex: 0 0 min(46%, 760px); border-radius: calc(var(--radius) * 1.4); overflow: hidden; position: relative;
   background: hsl(var(--h) 45% 30%); order: 2; }
 .hero-art .fallback { position: absolute; right: 24px; bottom: -50px; font-family: var(--font-display); font-weight: 700; font-size: 280px; line-height: 1; color: rgba(255,255,255,0.16); }
-.hero-art img { position: relative; width: 100%; height: 100%; object-fit: cover; animation: fadeIn calc(var(--speed) * 2) ease; }
+.hero-art img.layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity calc(var(--speed) * 2) ease; }
+.hero-art img.layer.on { opacity: 1; }
+.hero-art { transition: background-color calc(var(--speed) * 2); }
+.hero.no-game .hero-art { background: transparent; border: 3px dashed var(--line); }
+.hero.no-game .meta { display: none; }
+.title-slot { position: relative; min-height: 60px; }
+.title-slot img.logo { display: none; max-height: 120px; max-width: 480px; object-fit: contain; object-position: left center; }
+.hero.has-logo .title-slot img.logo { display: block; }
+.hero.has-logo .title-slot h1 { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.meta .when:empty, .meta .src:empty { display: none; }
 .meta { display: flex; gap: 12px; align-items: center; font-size: 20px; color: var(--muted); }
 .meta .src { font-size: 16px; font-weight: 700; padding: 5px 12px; border-radius: 6px; background: var(--text); color: var(--bg); }
 .hero h1 { margin: 0; font-family: var(--font-display); font-weight: 700; font-size: 60px; line-height: 1; letter-spacing: -0.5px; }
-.logo-slot img.logo { max-height: 120px; max-width: 480px; object-fit: contain; object-position: left center; display: block; animation: fadeIn calc(var(--speed) * 2) ease; }
 .desc { margin: 0; font-size: 22px; line-height: 1.45; color: var(--body); max-width: 620px; }
 .actions { display: flex; gap: 16px; margin-top: 6px; }
 .btn { font-size: 21px; font-weight: 650; border: 2px solid var(--line); border-radius: 999px; padding: 10px 24px 10px 10px; background: transparent;
@@ -61,11 +70,11 @@ kbd.round { display: inline-flex; align-items: center; justify-content: center; 
 
 /* ---------- prateleiras ---------- */
 .shelves { flex: 1 1 0; min-height: 0; overflow: hidden; position: relative; padding-top: 28px; }
-.shelf-wrap { transition: transform var(--speed) ease-out; }
+.shelf-wrap { transition: transform var(--speed) ease-out; will-change: transform; }
 .row { padding-left: 64px; padding-bottom: 28px; opacity: 0.5; transition: opacity var(--speed); }
 .row.on { opacity: 1; }
 .row h2 { margin: 0 0 14px; font-size: 24px; font-weight: 600; }
-.track { display: flex; gap: var(--card-gap); padding: 12px 0; transition: transform var(--speed) ease-out; }
+.track { display: flex; gap: var(--card-gap); padding: 12px 0; transition: transform var(--speed) ease-out; will-change: transform; }
 
 .card { flex: 0 0 var(--card-w); aspect-ratio: 460 / 215; border: 0; padding: 0; border-radius: var(--radius); position: relative; overflow: hidden;
   cursor: pointer; text-align: left; color: #fff; background: linear-gradient(135deg, hsl(var(--h, 210) 45% 34%), hsl(calc(var(--h, 210) + 40) 50% 22%));
