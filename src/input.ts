@@ -32,7 +32,8 @@ export function startInput(cb: InputCallbacks): void {
   window.addEventListener("keydown", (e) => {
     const t = e.target as HTMLElement;
     // Em campos de texto o teclado digita; só Escape sai.
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA") && e.key !== "Escape") return;
+    // Setas para cima/baixo saem do campo (senão o foco ficaria preso nele).
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA") && e.key !== "Escape" && e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
     const a = KEYS[e.key] ?? KEYS[e.key.toLowerCase()];
     if (!a) return;
     e.preventDefault();

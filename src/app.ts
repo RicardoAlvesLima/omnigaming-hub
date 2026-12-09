@@ -12,7 +12,7 @@ import type { ConnectorStatus, Game, InputProfile, InputStatus, SteamWebStatus }
 const ADD_ID = "__add_shortcut";
 const STEAM_ID = "__steam_account";
 const isPseudo = (g: Game | null) => !!g && (g.id === ADD_ID || g.id === STEAM_ID);
-type Overlay = null | "theme" | "details" | "add" | "controls" | "steam" | "install";
+type Overlay = null | "theme" | "details" | "add" | "controls" | "steam" | "install" | "osk";
 
 interface Row { label: string; items: Game[] }
 
@@ -21,6 +21,8 @@ const S = {
   games: [] as Game[],
   connectors: [] as ConnectorStatus[],
   installFor: null as Game | null,
+  installPw: "",
+  osk: { value: "", shift: false },
   libs: [] as string[],
   installLib: "",
   installs: {} as Record<string, { pct: number | null; since: number; msg: string }>,
@@ -386,12 +388,26 @@ function renderOverlay() {
       <h2>Instalar ${esc(g.title)}</h2>
       <p class="desc">Em qual pasta da Steam instalar? O Hub baixa direto, sem abrir o seletor da Steam.</p>
       ${libs.map((l, i) => `<button type="button" class="btn nav${i === 0 ? " primary" : ""}" data-do="install-lib" data-lib="${esc(l)}">${esc(l)}</button>`).join("")}
-      <label>Senha da Steam (só na primeira vez; não é guardada)<input class="nav" name="pw" type="password" autocomplete="off" placeholder="deixe vazio se já instalou antes por aqui"></label>
-      <p class="desc">Depois, aprove o login no app Steam do celular, se ele pedir.</p>
+      <button type="button" class="btn nav" data-do="osk-open">Senha da Steam: ${S.installPw ? "•".repeat(Math.min(S.installPw.length, 16)) : "não informada"}</button>
+      <p class="desc">A senha só é necessária na primeira instalação e não é guardada. Depois, aprove o login no app Steam do celular, se ele pedir.</p>
       <div class="row-actions">
         <button type="button" class="btn nav" data-do="install-steam">Deixar a Steam perguntar</button>
         <button type="button" class="btn nav" data-do="close">Cancelar</button>
       </div></form>`;
+  } else if (S.overlay === "osk") {
+    const rows = ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm._@", "!#$%&*+=?/"];
+    const ch = (c: string) => (S.osk.shift ? c.toUpperCase() : c);
+    o.innerHTML = `<div class="dialog osk" role="dialog" aria-label="Digitar senha">
+      <h2>Senha da Steam</h2>
+      <div class="osk-val">${S.osk.value ? "•".repeat(S.osk.value.length) : "&nbsp;"}</div>
+      <div class="osk-grid">${rows.join("").split("").map((c) => `<button type="button" class="btn nav key" data-do="osk-key" data-k="${esc(ch(c))}">${esc(ch(c))}</button>`).join("")}</div>
+      <div class="row-actions">
+        <button type="button" class="btn nav" data-do="osk-shift">${S.osk.shift ? "abc" : "ABC"} <kbd>${gl.y}</kbd></button>
+        <button type="button" class="btn nav" data-do="osk-key" data-k=" ">Espaço <kbd>${gl.x}</kbd></button>
+        <button type="button" class="btn nav" data-do="osk-del">Apagar <kbd>${gl.b}</kbd></button>
+        <button type="button" class="btn primary nav" data-do="osk-ok">OK <kbd>${gl.menu}</kbd></button>
+        <button type="button" class="btn nav" data-do="osk-cancel">Cancelar</button>
+      </div></div>`;
   } else if (S.overlay === "add") {
     o.innerHTML = `<form class="dialog narrow" role="dialog" aria-label="Adicionar atalho" id="add-form">
       <h2>Adicionar atalho</h2>
@@ -534,17 +550,54 @@ function closeOverlay() {
   $("#app").focus();
 }
 
+/** Redesenha o teclado na tela mantendo o foco na mesma tecla. */
+function oskRefresh() {
+  const keep = S.overlayFocus;
+  renderOverlay();
+  S.overlayFocus = keep;
+  focusOverlayItem();
+}
+
+/** Move o foco para a tecla mais próxima na direção pedida (grade do teclado). */
+function oskMove(a: "up" | "down" | "left" | "right") {
+  const items = overlayItems();
+  const cur = items[S.overlayFocus];
+  if (!cur) return;
+  const c = cur.getBoundingClientRect();
+  const cx = c.left + c.width / 2, cy = c.top + c.height / 2;
+  let best = -1, bestD = Infinity;
+  items.forEach((el, i) => {
+    if (i === S.overlayFocus) return;
+    const r = el.getBoundingClientRect();
+    const dx = r.left + r.width / 2 - cx, dy = r.top + r.height / 2 - cy;
+    const ok = a === "up" ? dy < -8 : a === "down" ? dy > 8 : a === "left" ? dx < -8 : dx > 8;
+    if (!ok) return;
+    const along = a === "up" || a === "down" ? Math.abs(dy) : Math.abs(dx);
+    const across = a === "up" || a === "down" ? Math.abs(dx) : Math.abs(dy);
+    const d = along + across * 3;
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  if (best >= 0) { S.overlayFocus = best; focusOverlayItem(); }
+}
+
 async function overlayDo(what: string, el?: HTMLElement) {
   const g = focused();
   if (what === "close") closeOverlay();
   else if (what === "open-apikey") void S.api.openUrl("https://steamcommunity.com/dev/apikey").catch(() => toast("Abra steamcommunity.com/dev/apikey no navegador"));
   else if (what === "install-lib" || what === "install-steam") {
     const lib = what === "install-lib" ? el?.dataset.lib : undefined;
-    const pw = (document.querySelector<HTMLInputElement>("#install-form input[name=pw]")?.value) || undefined;
+    const pw = S.installPw || undefined;
+    S.installPw = "";
     const game = S.installFor;
     closeOverlay();
     if (game) await startInstall(game, lib, pw);
   }
+  else if (what === "osk-open") { S.osk = { value: S.installPw, shift: false }; openOverlay("osk"); }
+  else if (what === "osk-key") { S.osk.value += el?.dataset.k ?? ""; oskRefresh(); }
+  else if (what === "osk-del") { S.osk.value = S.osk.value.slice(0, -1); oskRefresh(); }
+  else if (what === "osk-shift") { S.osk.shift = !S.osk.shift; oskRefresh(); }
+  else if (what === "osk-ok") { S.installPw = S.osk.value; openOverlay("install"); }
+  else if (what === "osk-cancel") openOverlay("install");
   else if (what === "qr-start") await qrStart();
   else if (what === "qr-cancel") { qrStop(); renderOverlay(); }
   else if (what === "steam-logout") {
@@ -765,11 +818,31 @@ function applyTheme() {
   saveSettings();
 }
 
+window.addEventListener("keydown", (e) => {
+  if (S.overlay !== "osk" || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key.length === 1 && e.key !== " ") {
+    e.preventDefault(); e.stopImmediatePropagation();
+    S.osk.value += e.key; oskRefresh();
+  } else if (e.key === "Backspace") {
+    e.preventDefault(); e.stopImmediatePropagation();
+    S.osk.value = S.osk.value.slice(0, -1); oskRefresh();
+  }
+}, true);
+
 function onAction(a: Action) {
   if (S.overlay === "theme") {
     if (a === "left" || a === "right") pickTheme(S.themeIdx + (a === "right" ? 1 : -1));
     else if (a === "up" || a === "down") pickAccent(S.accentIdx + (a === "down" ? 1 : -1));
     else if (a === "a" || a === "b" || a === "menu") closeOverlay();
+    return;
+  }
+  if (S.overlay === "osk") {
+    if (a === "up" || a === "down" || a === "left" || a === "right") oskMove(a);
+    else if (a === "a") overlayItems()[S.overlayFocus]?.click();
+    else if (a === "b") void overlayDo("osk-del");
+    else if (a === "y") void overlayDo("osk-shift");
+    else if (a === "x") void overlayDo("osk-key", Object.assign(document.createElement("i"), { dataset: { k: " " } }) as HTMLElement);
+    else if (a === "menu") void overlayDo("osk-ok");
     return;
   }
   if (S.overlay) {

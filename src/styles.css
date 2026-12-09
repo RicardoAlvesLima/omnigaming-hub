@@ -181,3 +181,10 @@ form.dialog input:focus { border-color: var(--acc); outline: none; }
 .card .prog { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(0,0,0,.5); }
 .card .prog i { display: block; height: 100%; background: var(--accent, #ffc843); transition: width .6s; }
 .card:has(.prog) .art { filter: none; }
+
+.dialog.osk { width: min(820px, 92vw); }
+.osk-val { font-size: 1.6rem; letter-spacing: .3em; min-height: 2.4rem; padding: .4rem .8rem; border-radius: 10px; background: rgba(255,255,255,.08); margin: .6rem 0 1rem; }
+.osk-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 8px; margin-bottom: 1rem; }
+.osk-grid .btn { padding: .7rem 0; text-align: center; min-width: 0; }
+.osk-grid .btn { justify-content: center; }
+.dialog.osk .row-actions { flex-wrap: wrap; }
