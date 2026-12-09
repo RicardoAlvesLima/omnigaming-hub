@@ -107,12 +107,39 @@ chmod +x OmniGaming*.AppImage && ./OmniGaming*.AppImage   # qualquer distro
 
 A Steam é encontrada nas instalações nativa, Debian, Flatpak e Snap.
 
-Para compilar no Linux (Ubuntu/Debian):
+Para compilar e rodar no Linux (`npm run app`):
+
+1. Pacotes do sistema:
+
+   ```bash
+   # Ubuntu, Debian, Mint, Pop!_OS
+   sudo apt install build-essential curl file pkg-config cmake \
+     libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev
+
+   # Fedora, Nobara
+   sudo dnf install gcc gcc-c++ make curl file pkgconf-pkg-config cmake \
+     webkit2gtk4.1-devel openssl-devel libxdo-devel libappindicator-gtk3-devel librsvg2-devel systemd-devel
+
+   # Arch, Manjaro, CachyOS
+   sudo pacman -S --needed base-devel curl file pkgconf cmake webkit2gtk-4.1 openssl xdotool libappindicator-gtk3 librsvg systemd-libs
+   ```
+
+2. Rust: `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` e abra um terminal novo.
+3. Node.js 22 ou mais novo (pelo [nvm](https://github.com/nvm-sh/nvm) ou pelo gerenciador da distro): `node -v`.
+4. Na pasta do projeto:
+
+   ```bash
+   npm install
+   npm run app
+   ```
+
+A primeira vez demora uns 5 minutos (compila o Tauri e a SDL3). Depois é rápido.
+Para os controles virtuais funcionarem rodando pelo código, libere o uinput uma vez:
 
 ```bash
-sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
-npm install
-npm run app
+sudo cp packaging/linux/60-omnigaming-hub.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger
+sudo modprobe uinput
 ```
 
 ## Estrutura
