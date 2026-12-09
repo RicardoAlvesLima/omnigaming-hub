@@ -1,0 +1,3 @@
+# OmniGaming Hub: deixa o usuário logado criar o controle Xbox virtual e o
+# teclado/mouse virtual (uinput) sem rodar como root.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "OmniGaming Hub",
         "width": 1600,
         "height": 900,
@@ -31,7 +32,19 @@
     "active": true,
     "targets": "all",
     "linux": {
-      "deb": { "depends": [] },
+      "deb": {
+        "depends": [],
+        "files": {
+          "/usr/lib/udev/rules.d/60-omnigaming-hub.rules": "../packaging/linux/60-omnigaming-hub.rules",
+          "/usr/lib/modules-load.d/omnigaming-hub-uinput.conf": "../packaging/linux/omnigaming-hub-uinput.conf"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/lib/udev/rules.d/60-omnigaming-hub.rules": "../packaging/linux/60-omnigaming-hub.rules",
+          "/usr/lib/modules-load.d/omnigaming-hub-uinput.conf": "../packaging/linux/omnigaming-hub-uinput.conf"
+        }
+      },
       "appimage": { "bundleMediaFramework": false }
     },
     "license": "GPL-3.0-or-later",

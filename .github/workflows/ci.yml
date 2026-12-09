@@ -16,6 +16,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p hub-core
+      # sem a SDL: testa só o mapeamento, rápido
+      - run: cargo test -p hub-input --no-default-features
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci

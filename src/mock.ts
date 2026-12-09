@@ -2,7 +2,7 @@
 // Dados de demonstração para rodar a interface no navegador, sem Tauri.
 
 import type { Api } from "./api";
-import type { Game, Snapshot } from "./types";
+import type { Game, InputStatus, Snapshot } from "./types";
 
 const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
@@ -28,6 +28,14 @@ let games: Game[] = [
   steam(620, "Portal 2", now - 200 * DAY, 640),
 ];
 let n = 0;
+let profile = "off";
+const PROFILES = [
+  { id: "off", name: "Desligado", description: "O jogo recebe o controle como ele é." },
+  { id: "xinput", name: "Controle Xbox virtual", description: "Para jogos que só aceitam controle de Xbox (XInput)." },
+  { id: "kbm-fps", name: "Teclado e mouse: tiro", description: "Analógico esquerdo = WASD, direito = mouse, gatilhos = cliques." },
+  { id: "kbm-point", name: "Teclado e mouse: aponte e clique", description: "Analógico esquerdo = mouse, A = clique, B = botão direito." },
+  { id: "kbm-platform", name: "Teclado: plataforma 2D", description: "Direcional e analógico = setas, A = espaço." },
+];
 
 export const mockApi: Api = {
   async refresh(): Promise<Snapshot> {
@@ -59,4 +67,19 @@ export const mockApi: Api = {
     return "C:\\Jogos\\Exemplo\\jogo.exe";
   },
   imageUrl: (p) => p,
+  async inputProfiles() { return PROFILES; },
+  async inputStatus(): Promise<InputStatus> {
+    const t = Date.now() / 600;
+    return {
+      running: true, profile,
+      pads: [{ id: 1, name: "DualSense Wireless Controller (demonstração)", family: "playstation", selected: true }],
+      availability: { virtualPad: { ok: false, message: "Demonstração no navegador: sem driver" }, keyboardMouse: { ok: true, message: "Demonstração" } },
+      pressed: Math.sin(t) > 0.6 ? ["a"] : [],
+      state: { lx: Math.cos(t) * 0.8, ly: Math.sin(t) * 0.8, rx: 0, ry: 0, lt: (Math.sin(t) + 1) / 2, rt: 0 },
+    };
+  },
+  async inputSetProfile(id) { profile = id; },
+  async inputSelectPad() {},
+  async inputRecheck() {},
+  onReturnToHub() {},
 };

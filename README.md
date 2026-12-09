@@ -20,7 +20,7 @@ e deixa você navegar e jogar sem tocar no teclado. Software livre, licença GPL
   - *Cinema*: arte ocupando a tela toda, uma prateleira, partículas;
   - *Alto contraste*: sem animações, contraste máximo.
 
-## Controles
+## Controles no Hub
 
 | Ação | Controle | Teclado |
 |---|---|---|
@@ -31,6 +31,37 @@ e deixa você navegar e jogar sem tocar no teclado. Software livre, licença GPL
 | Trocar aba | LB / RB | Q / E |
 | Temas | Menu / Options | T |
 | Recarregar biblioteca | View / Create | Tab |
+| Tela de controles | X / □ | C |
+
+## Controles nos jogos
+
+O Hub tem um serviço de controles (SDL3) que continua rodando com o jogo aberto.
+Cada jogo pode ter um perfil, escolhido em **Detalhes > Controle neste jogo**:
+
+| Perfil | O que faz |
+|---|---|
+| Desligado | O jogo recebe o controle como ele é |
+| Controle Xbox virtual | Cria um controle de Xbox 360 que repete o seu (DualSense, Switch, genéricos). Para jogos que só aceitam XInput |
+| Teclado e mouse: tiro | Analógico esquerdo = WASD, direito = mouse, gatilhos = cliques |
+| Teclado e mouse: aponte e clique | Analógico = mouse, A = clique, B = botão direito, analógico direito = rolagem |
+| Teclado: plataforma 2D | Direcional e analógico = setas, A = espaço |
+
+Durante o jogo, **segure o botão Xbox/PS** (ou Back + Start por 1 segundo) para voltar ao Hub.
+A tela **Controles** (botão X) mostra os controles conectados, se os drivers estão
+disponíveis e um teste ao vivo de botões e analógicos.
+
+O que cada sistema precisa:
+
+- **Windows:** o controle virtual usa o [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases)
+  (instale uma vez). Teclado e mouse funcionam sem nada extra.
+- **Linux:** usa o uinput. Os pacotes .deb e .rpm instalam uma regra udev que libera
+  o acesso para o usuário logado (pode precisar sair e entrar de novo). Com o AppImage,
+  copie `packaging/linux/60-omnigaming-hub.rules` para `/etc/udev/rules.d/` e rode
+  `sudo udevadm control --reload && sudo udevadm trigger` e `sudo modprobe uinput`.
+
+Limitações conhecidas desta versão: o controle original continua visível para o jogo
+(em jogos que aceitam os dois, os comandos podem duplicar; a integração com HidHide vem
+depois), a vibração ainda não é repassada, e jogos com anti-cheat podem recusar entrada virtual.
 
 ## Rodar no Windows
 
@@ -88,6 +119,7 @@ npm run app
 
 ```
 crates/hub-core/     núcleo em Rust, sem janela: modelo, conectores, lançamento (com testes)
+crates/hub-input/    serviço de controles: SDL3, perfis, XInput virtual, teclado/mouse (com testes)
   src/connectors/    steam.rs, shortcuts.rs — um arquivo por integração
 src-tauri/           app Tauri 2: comandos que a interface chama
 src/                 interface (TypeScript + CSS, sem framework)
@@ -115,10 +147,8 @@ Copie um arquivo de `src/themes/`, mude o `id` e registre em `src/theme.ts`. Dá
 
 ## Próximos passos
 
-- Serviço de entrada em Rust (SDL3): controle navegando o Hub mesmo sem foco na janela,
-  botão Guide para abrir o Hub por cima do jogo.
-- Conversão de qualquer controle para XInput (driver de controle virtual) e
-  mapeamento de controle para teclado e mouse por jogo.
+- Esconder o controle original (HidHide no Windows, captura exclusiva no Linux) e repassar vibração.
+- Editor de mapeamento na TV (aperta o botão, depois a tecla) e camadas.
 - Editor de temas dentro do app e importação de temas `.json`.
 - Teclado virtual para digitar com o controle.
 

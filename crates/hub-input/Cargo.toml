@@ -1,0 +1,27 @@
+[package]
+name = "hub-input"
+description = "Serviço de controles do OmniGaming Hub: SDL3, controle Xbox virtual e teclado/mouse"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["sdl"]
+# Leitura do controle físico. Desligue para testar só a lógica de mapeamento sem compilar a SDL.
+sdl = ["dep:sdl3", "dep:sdl3-sys"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sdl3 = { version = "0.23", optional = true, features = ["build-from-source-static"] }
+# Só controles: sem áudio, vídeo e afins, para compilar mais rápido e sem dependências de sistema.
+sdl3-sys = { version = "0.7", optional = true, features = [
+  "no-sdl-audio", "no-sdl-video", "no-sdl-gpu", "no-sdl-render", "no-sdl-camera", "no-sdl-dialog", "no-sdl-tray", "sdl-unix-console-build",
+] }
+
+[target.'cfg(windows)'.dependencies]
+vigem-client = "0.1.4"
+windows-sys = { version = "0.59", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.13"

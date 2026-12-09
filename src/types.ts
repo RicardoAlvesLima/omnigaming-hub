@@ -40,3 +40,17 @@ export interface NewShortcut {
   workingDir?: string | null;
   art?: Art;
 }
+
+// Espelha hub-input (service.rs, profile.rs, backend/mod.rs).
+export interface InputProfile { id: string; name: string; description: string }
+export interface PadInfo { id: number; name: string; family: "xbox" | "playstation" | "nintendo" | "generic"; selected: boolean }
+export interface Check { ok: boolean; message: string }
+export interface InputStatus {
+  running: boolean;
+  pads: PadInfo[];
+  profile: string;
+  availability: { virtualPad: Check; keyboardMouse: Check };
+  pressed: string[];
+  state: { lx: number; ly: number; rx: number; ry: number; lt: number; rt: number };
+  error?: string | null;
+}

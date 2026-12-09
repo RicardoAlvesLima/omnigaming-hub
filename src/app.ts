@@ -7,10 +7,10 @@ import { api, isWindows, shortcutLocalId, type Api } from "./api";
 import { setBackground, setBackgroundArt } from "./background";
 import { GLYPHS, startInput, type Action, type PadKind } from "./input";
 import { applyTokens, THEMES, type Source, type Theme } from "./theme";
-import type { ConnectorStatus, Game } from "./types";
+import type { ConnectorStatus, Game, InputProfile, InputStatus } from "./types";
 
 const ADD_ID = "__add_shortcut";
-type Overlay = null | "theme" | "details" | "add";
+type Overlay = null | "theme" | "details" | "add" | "controls";
 
 interface Row { label: string; items: Game[] }
 
@@ -27,7 +27,14 @@ const S = {
   overlay: null as Overlay,
   overlayFocus: 0,
   pad: "none" as PadKind,
+  profiles: [] as InputProfile[],
+  /** Perfil de controle escolhido para cada jogo (id do jogo -> id do perfil). */
+  gameProfiles: {} as Record<string, string>,
 };
+
+const profileName = (id: string) => S.profiles.find((p) => p.id === id)?.name ?? id;
+const saveSettings = () =>
+  void S.api.saveSettings({ theme: theme().id, accent: S.accentIdx, gameProfiles: S.gameProfiles });
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -148,6 +155,7 @@ const BLOCKS: Record<string, () => string> = {
       <span><kbd class="round">${g.y}</kbd>Detalhes</span>
       ${theme().tabs.length > 1 ? `<span><kbd>${g.lb} ${g.rb}</kbd>Trocar aba</span>` : ""}
       <span><kbd>${g.menu}</kbd>Temas</span>
+      <span><kbd class="round">${g.x}</kbd>Controles</span>
       <span class="dim">${S.games.length} ${S.games.length === 1 ? "jogo" : "jogos"} · ${S.connectors.filter((c) => c.ok).map((c) => c.label).join(", ")}</span>
     </footer>`;
   },
@@ -319,9 +327,30 @@ function renderOverlay() {
       <dl>${lines.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
       <div class="col-actions">
         <button class="btn primary nav" data-do="play">Jogar</button>
+        <button class="btn nav" data-do="cycle-profile">Controle neste jogo: ${esc(profileName(S.gameProfiles[g.id] ?? "off"))}</button>
         ${shortcutLocalId(g) ? `<button class="btn nav" data-do="remove">Remover atalho</button>` : ""}
         <button class="btn nav" data-do="close">Voltar</button>
       </div></div>`;
+  } else if (S.overlay === "controls") {
+    o.innerHTML = `<div class="dialog" role="dialog" aria-label="Controles">
+      <div class="dlg-head"><h2>Controles</h2><span><kbd class="round">${gl.b}</kbd> Fechar</span></div>
+      <div class="ctl-grid">
+        <section><h3>Conectados</h3><div class="ctl-list" id="ctl-pads"></div></section>
+        <section><h3>Modo agora <small class="dim">(para testar; cada jogo tem o seu em Detalhes)</small></h3>
+          <div class="ctl-list">${S.profiles.map((p) => `<button class="ctl-item nav" data-profile="${p.id}"><b>${esc(p.name)}</b><small>${esc(p.description)}</small></button>`).join("")}</div>
+        </section>
+        <section class="live"><h3>Teste</h3>
+          <div class="sticks"><span class="stick"><i id="ls"></i></span><span class="stick"><i id="rs"></i></span></div>
+          <div class="trig"><span>LT</span><b><i id="lt"></i></b><span>RT</span><b><i id="rt"></i></b></div>
+          <div class="chips">${["a", "b", "x", "y", "lb", "rb", "back", "start", "guide", "ls", "rs", "up", "down", "left", "right"]
+            .map((b) => `<span class="chip" data-chip="${b}">${b.toUpperCase()}</span>`).join("")}</div>
+        </section>
+      </div>
+      <p class="drivers" id="ctl-drivers"></p>
+      <p class="dim">Durante um jogo, segure o botão ${S.pad === "playstation" ? "PS" : "Xbox"} (ou Back + Start) para voltar ao Hub.</p>
+    </div>`;
+    o.querySelectorAll<HTMLElement>("[data-profile]").forEach((b) => (b.onclick = () => void S.api.inputSetProfile(b.dataset.profile!).then(pollControls)));
+    void pollControls();
   } else if (S.overlay === "add") {
     o.innerHTML = `<form class="dialog narrow" role="dialog" aria-label="Adicionar atalho" id="add-form">
       <h2>Adicionar atalho</h2>
@@ -376,6 +405,18 @@ function closeOverlay() {
 async function overlayDo(what: string) {
   const g = focused();
   if (what === "close") closeOverlay();
+  else if (what === "cycle-profile" && g) {
+    const ids = S.profiles.map((p) => p.id);
+    const cur = ids.indexOf(S.gameProfiles[g.id] ?? "off");
+    const next = ids[(cur + 1) % ids.length];
+    if (next === "off") delete S.gameProfiles[g.id];
+    else S.gameProfiles[g.id] = next;
+    saveSettings();
+    const keep = S.overlayFocus;
+    renderOverlay();
+    S.overlayFocus = keep;
+    focusOverlayItem();
+  }
   else if (what === "play" && g) { closeOverlay(); play(g); }
   else if (what === "remove" && g) {
     const id = shortcutLocalId(g);
@@ -413,12 +454,57 @@ async function saveShortcut() {
   }
 }
 
+// ---------- controles ----------
+
+let ctlTimer = 0;
+let lastPads = "";
+async function pollControls() {
+  clearTimeout(ctlTimer);
+  if (S.overlay !== "controls") return;
+  let st: InputStatus;
+  try { st = await S.api.inputStatus(); } catch { return; }
+  if (S.overlay !== "controls") return;
+  const padsKey = st.pads.map((p) => `${p.id}:${p.selected}`).join(",");
+  const list = document.getElementById("ctl-pads");
+  if (list && padsKey !== lastPads) {
+    lastPads = padsKey;
+    const focusedIdx = S.overlayFocus;
+    list.innerHTML = st.pads.length
+      ? st.pads.map((p) => `<button class="ctl-item nav${p.selected ? " on" : ""}" data-pad="${p.id}"><b>${esc(p.name)}</b><small>${{ xbox: "Xbox", playstation: "PlayStation", nintendo: "Nintendo", generic: "Genérico" }[p.family]}${p.selected ? " · em uso" : ""}</small></button>`).join("")
+      : `<p class="dim">Nenhum controle encontrado. Conecte por USB ou Bluetooth.</p>`;
+    list.querySelectorAll<HTMLElement>("[data-pad]").forEach((b) => (b.onclick = () => void S.api.inputSelectPad(Number(b.dataset.pad))));
+    S.overlayFocus = focusedIdx;
+    focusOverlayItem();
+  }
+  document.querySelectorAll<HTMLElement>("[data-profile]").forEach((b) => b.classList.toggle("on", b.dataset.profile === st.profile));
+  document.querySelectorAll<HTMLElement>("[data-chip]").forEach((c) => c.classList.toggle("on", st.pressed.includes(c.dataset.chip!)));
+  const dot = (id: string, x: number, y: number) => { const e = document.getElementById(id); if (e) e.style.transform = `translate(${x * 34}px, ${y * 34}px)`; };
+  dot("ls", st.state.lx, st.state.ly);
+  dot("rs", st.state.rx, st.state.ry);
+  const bar = (id: string, v: number) => { const e = document.getElementById(id); if (e) e.style.width = `${Math.round(v * 100)}%`; };
+  bar("lt", st.state.lt);
+  bar("rt", st.state.rt);
+  const d = document.getElementById("ctl-drivers");
+  if (d) {
+    const line = (label: string, c: { ok: boolean; message: string }) => `<span class="${c.ok ? "ok" : "bad"}">${c.ok ? "✓" : "✕"} ${label}: ${esc(c.message)}</span>`;
+    d.innerHTML = [
+      st.running ? "" : `<span class="bad">✕ Serviço de controles parado</span>`,
+      line("Controle virtual", st.availability.virtualPad),
+      line("Teclado e mouse", st.availability.keyboardMouse),
+      st.error ? `<span class="bad">⚠ ${esc(st.error)}</span>` : "",
+    ].filter(Boolean).join("");
+  }
+  ctlTimer = window.setTimeout(pollControls, 80);
+}
+
 // ---------- ações ----------
 
 async function play(g: Game) {
   if (g.id === ADD_ID) { openOverlay("add"); return; }
-  toast(`Abrindo ${g.title}…`);
+  const prof = S.gameProfiles[g.id] ?? "off";
+  toast(prof === "off" ? `Abrindo ${g.title}…` : `Abrindo ${g.title} · ${profileName(prof)}`);
   try {
+    await S.api.inputSetProfile(prof);
     await S.api.launch(g.id);
   } catch (e) {
     toast(`Não foi possível abrir: ${e}`);
@@ -444,7 +530,7 @@ function applyTheme() {
   setBackground(t);
   buildRows();
   render();
-  void S.api.saveSettings({ theme: t.id, accent: S.accentIdx });
+  saveSettings();
 }
 
 function onAction(a: Action) {
@@ -486,6 +572,7 @@ function onAction(a: Action) {
     case "a": if (g) play(g); return;
     case "y": if (g && g.id !== ADD_ID) openOverlay("details"); return;
     case "menu": openOverlay("theme"); return;
+    case "x": openOverlay("controls"); return;
     case "view": void refresh(); toast("Biblioteca atualizada"); return;
     default: return;
   }
@@ -534,6 +621,9 @@ export async function start() {
   const ti = THEMES.findIndex((t) => t.id === saved.theme);
   if (ti >= 0) S.themeIdx = ti;
   if (typeof saved.accent === "number") S.accentIdx = Math.min(saved.accent, theme().accents.length - 1);
+  if (saved.gameProfiles && typeof saved.gameProfiles === "object") S.gameProfiles = saved.gameProfiles as Record<string, string>;
+  S.profiles = await S.api.inputProfiles().catch(() => []);
+  S.api.onReturnToHub(() => { closeOverlay(); toast("De volta ao Hub"); void refresh(); });
   const t = theme();
   applyTokens(t, t.accents[S.accentIdx]);
   setBackground(t);

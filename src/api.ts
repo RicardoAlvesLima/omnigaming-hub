@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ponte com o núcleo em Rust. Fora do Tauri (npm run dev no navegador) usa dados de demonstração.
 
-import type { Game, NewShortcut, Snapshot } from "./types";
+import type { Game, InputProfile, InputStatus, NewShortcut, Snapshot } from "./types";
 import { mockApi } from "./mock";
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
@@ -16,11 +16,18 @@ export interface Api {
   saveSettings(s: Record<string, unknown>): Promise<void>;
   pickExe(): Promise<string | null>;
   imageUrl(pathOrUrl: string): string;
+  inputProfiles(): Promise<InputProfile[]>;
+  inputStatus(): Promise<InputStatus>;
+  inputSetProfile(id: string): Promise<void>;
+  inputSelectPad(id: number): Promise<void>;
+  inputRecheck(): Promise<void>;
+  onReturnToHub(cb: () => void): void;
 }
 
 async function tauriApi(): Promise<Api> {
   const { invoke, convertFileSrc } = await import("@tauri-apps/api/core");
   const { open } = await import("@tauri-apps/plugin-dialog");
+  const { listen } = await import("@tauri-apps/api/event");
   return {
     refresh: () => invoke<Snapshot>("library_refresh"),
     launch: (id) => invoke("game_launch", { id }),
@@ -35,6 +42,12 @@ async function tauriApi(): Promise<Api> {
       return typeof r === "string" ? r : null;
     },
     imageUrl: (p) => (/^https?:/.test(p) ? p : convertFileSrc(p)),
+    inputProfiles: () => invoke("input_profiles"),
+    inputStatus: () => invoke("input_status"),
+    inputSetProfile: (id) => invoke("input_set_profile", { id }),
+    inputSelectPad: (id) => invoke("input_select_pad", { id }),
+    inputRecheck: () => invoke("input_recheck"),
+    onReturnToHub: (cb) => { void listen("return-to-hub", cb); },
   };
 }
 

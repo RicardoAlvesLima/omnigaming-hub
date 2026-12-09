@@ -9,12 +9,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use hub_core::connectors::shortcuts::{NewShortcut, Shortcut, ShortcutsConnector};
 use hub_core::library::Snapshot;
 use hub_core::{launch, Library};
-use tauri::{Manager, State};
+use hub_input::service::{InputService, Status as InputStatus};
+use hub_input::{builtin_profiles, Profile};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 struct Hub {
     library: Library,
     shortcuts: Arc<ShortcutsConnector>,
     config_dir: PathBuf,
+    input: InputService,
 }
 
 /// Lê de novo todos os conectores e devolve jogos + situação de cada conector.
@@ -60,6 +63,49 @@ async fn settings_save(hub: State<'_, Hub>, settings: serde_json::Value) -> Resu
     std::fs::write(hub.config_dir.join("settings.json"), text).map_err(|e| e.to_string())
 }
 
+// ---------- controles ----------
+
+#[tauri::command]
+fn input_profiles() -> Vec<Profile> {
+    builtin_profiles()
+}
+
+#[tauri::command]
+fn input_status(hub: State<'_, Hub>) -> InputStatus {
+    hub.input.status()
+}
+
+#[tauri::command]
+fn input_set_profile(hub: State<'_, Hub>, id: String) -> Result<(), String> {
+    let p = builtin_profiles().into_iter().find(|p| p.id == id).ok_or_else(|| format!("perfil desconhecido: {id}"))?;
+    hub.input.set_profile(p);
+    Ok(())
+}
+
+#[tauri::command]
+fn input_select_pad(hub: State<'_, Hub>, id: u32) {
+    hub.input.select_pad(id);
+}
+
+#[tauri::command]
+fn input_recheck(hub: State<'_, Hub>) {
+    hub.input.recheck();
+}
+
+/// Traz o Hub para a frente quando o jogador segura o botão Xbox/PS durante um jogo.
+fn bring_to_front(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        // O Windows não deixa um app em segundo plano roubar o foco; "sempre no topo"
+        // por um instante resolve sem deixar a janela presa por cima.
+        let _ = w.set_always_on_top(true);
+        let _ = w.set_focus();
+        let _ = w.set_always_on_top(false);
+    }
+    let _ = app.emit("return-to-hub", ());
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -73,7 +119,12 @@ pub fn run() {
             for dir in steam.art_dirs() {
                 let _ = scope.allow_directory(&dir, true);
             }
-            app.manage(Hub { library, shortcuts, config_dir });
+            let handle = app.handle().clone();
+            let input = InputService::start(move || {
+                let h = handle.clone();
+                let _ = handle.run_on_main_thread(move || bring_to_front(&h));
+            });
+            app.manage(Hub { library, shortcuts, config_dir, input });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -82,7 +133,12 @@ pub fn run() {
             shortcut_add,
             shortcut_remove,
             settings_load,
-            settings_save
+            settings_save,
+            input_profiles,
+            input_status,
+            input_set_profile,
+            input_select_pad,
+            input_recheck
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o OmniGaming Hub");

@@ -10,7 +10,7 @@ export type Action = "up" | "down" | "left" | "right" | "a" | "b" | "x" | "y" | 
 const KEYS: Record<string, Action> = {
   ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
   Enter: "a", " ": "a", Escape: "b", Backspace: "b",
-  y: "y", x: "x", q: "lb", e: "rb", t: "menu", m: "menu", Tab: "view",
+  y: "y", x: "x", c: "x", q: "lb", e: "rb", t: "menu", m: "menu", Tab: "view",
 };
 // Mapeamento "standard" do W3C, igual em controles Xbox, DualSense e genéricos.
 const BUTTONS: Record<number, Action> = {
