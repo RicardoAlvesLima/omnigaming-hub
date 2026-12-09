@@ -8,6 +8,8 @@ export interface Art {
   logo?: string | null;
 }
 
+export interface LibInfo { path: string; freeBytes?: number | null }
+
 export interface InstallProgress { started: boolean; installed: boolean; bytes_done: number; bytes_total: number; message?: string | null; error?: string | null }
 
 export interface Game {

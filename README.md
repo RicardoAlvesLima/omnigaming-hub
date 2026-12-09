@@ -41,21 +41,25 @@ e deixa você navegar e jogar sem tocar no teclado. Software livre, licença GPL
 
 ## Controles no Hub
 
+O Hub tem quatro destinos na barra de cima: **Início**, **Biblioteca**, **Downloads** e **Ajustes**
+(contas e lojas, controles, aparência, instalação e sobre). Cada jogo tem uma página própria, e a
+primeira execução guia a conexão das lojas, o controle e o tema.
+
 | Ação | Controle | Teclado |
 |---|---|---|
 | Navegar | D-pad ou analógico esquerdo | Setas |
-| Jogar / confirmar | A / ✕ | Enter |
+| Confirmar / jogar / abrir | A / ✕ | Enter |
 | Voltar | B / ○ | Esc |
-| Detalhes | Y / △ | Y |
-| Trocar aba | LB / RB | Q / E |
-| Temas | Menu / Options | T |
+| Detalhes (Início) ou favoritar (Biblioteca e jogo) | Y / △ | Y |
+| Ordenar (Biblioteca) ou mais opções (jogo) | X / □ | X ou C |
+| Trocar de destino | LB / RB | Q / E |
+| Ajustes | Menu / Options | T ou M |
 | Recarregar biblioteca | View / Create | Tab |
-| Tela de controles | X / □ | C |
 
 ## Controles nos jogos
 
 O Hub tem um serviço de controles (SDL3) que continua rodando com o jogo aberto.
-Cada jogo pode ter um perfil, escolhido em **Detalhes > Controle neste jogo**:
+Cada jogo pode ter um perfil, escolhido na **página do jogo > Controle neste jogo**:
 
 | Perfil | O que faz |
 |---|---|

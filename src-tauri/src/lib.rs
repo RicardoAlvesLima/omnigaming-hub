@@ -84,9 +84,20 @@ async fn game_launch(hub: State<'_, Hub>, id: String) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LibInfo {
+    path: String,
+    free_bytes: Option<u64>,
+}
+
 #[tauri::command]
-fn steam_libraries(hub: State<'_, Hub>) -> Vec<String> {
-    hub.steam.libraries().iter().map(|p| p.to_string_lossy().to_string()).collect()
+fn steam_libraries(hub: State<'_, Hub>) -> Vec<LibInfo> {
+    hub.steam
+        .libraries()
+        .iter()
+        .map(|p| LibInfo { path: p.to_string_lossy().to_string(), free_bytes: fs4::available_space(p).ok() })
+        .collect()
 }
 
 /// Instala um jogo da Steam. Com `library`, usa o SteamCMD nessa pasta (precisa da conta

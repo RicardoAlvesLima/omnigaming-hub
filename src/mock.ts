@@ -68,7 +68,7 @@ export const mockApi: Api = {
     const g = games.find((x) => x.id === id);
     if (g) g.lastPlayed = Math.floor(Date.now() / 1000);
   },
-  async steamLibraries() { return ["C:\\Program Files (x86)\\Steam", "D:\\SteamLibrary"]; },
+  async steamLibraries() { return [{ path: "C:\\Program Files (x86)\\Steam", freeBytes: 120e9 }, { path: "D:\\SteamLibrary", freeBytes: 812e9 }]; },
   async install(id) { mockInstall[id] = 0; },
   async installProgress(id) {
     const t = (mockInstall[id] ?? 0) + 1;
@@ -84,7 +84,9 @@ export const mockApi: Api = {
     games = games.filter((g) => g.id !== `shortcut:${id}`);
   },
   async loadSettings() {
-    return JSON.parse(localStorage.getItem("hub-settings") ?? "{}");
+    const saved = JSON.parse(localStorage.getItem("hub-settings") ?? "{}");
+    // ?first mostra a primeira execução; sem ele, a demonstração já abre pronta.
+    return location.search.includes("first") ? saved : { onboarded: true, ...saved };
   },
   async saveSettings(s) {
     localStorage.setItem("hub-settings", JSON.stringify(s));

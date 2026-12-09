@@ -7,11 +7,11 @@ const el = () => document.getElementById("bg")!;
 let raf = 0;
 const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export function setBackground(theme: Theme): void {
+export function setBackground(theme: Theme, off = false): void {
   cancelAnimationFrame(raf);
   const bg = el();
   bg.innerHTML = "";
-  const mode = reduced() && theme.animation.background !== "art-blur" ? "none" : theme.animation.background;
+  const mode = (reduced() || off) && theme.animation.background !== "art-blur" ? "none" : theme.animation.background;
   bg.dataset.mode = mode;
   if (mode === "drift") {
     bg.innerHTML = '<div class="drift a"></div><div class="drift b"></div>';

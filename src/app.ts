@@ -1,108 +1,79 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Tela principal (base: Vitrine). Tudo que aparece vem do tema ativo:
-// blocos, abas, prateleiras, formato dos cartões e animações.
+// Interface do Hub: quatro destinos (Início, Biblioteca, Downloads, Ajustes),
+// página do jogo, folhas e janelas. A navegação é espacial: todo elemento
+// com a classe `f` recebe foco e o direcional escolhe o vizinho mais próximo.
 
 import { api, isWindows, shortcutLocalId, type Api } from "./api";
 import { setBackground, setBackgroundArt } from "./background";
 import { GLYPHS, startInput, type Action, type PadKind } from "./input";
-import { applyTokens, THEMES, type Source, type Theme } from "./theme";
-import type { ConnectorStatus, Game, InputProfile, InputStatus, SteamWebStatus } from "./types";
+import { applyTokens, THEMES, type Theme } from "./theme";
+import type { ConnectorStatus, Game, InputProfile, InputStatus, LibInfo, SteamWebStatus } from "./types";
 
-const ADD_ID = "__add_shortcut";
-const STEAM_ID = "__steam_account";
-const isPseudo = (g: Game | null) => !!g && (g.id === ADD_ID || g.id === STEAM_ID);
-type Overlay = null | "theme" | "details" | "add" | "controls" | "steam" | "install" | "osk";
+type Screen =
+  | "home" | "library" | "downloads" | "settings" | "game"
+  | "accounts" | "controls" | "appearance" | "install-settings" | "about" | "steam" | "onboarding";
+const MAIN: Screen[] = ["home", "library", "downloads", "settings"];
+type Overlay = null | "install" | "osk" | "add" | "confirm" | "more";
+type Filter = "all" | "installed" | "missing" | "fav";
+type Sort = "recent" | "az" | "time";
+const SORTS: [Sort, string][] = [["recent", "Jogados recentemente"], ["az", "Nome (A–Z)"], ["time", "Mais jogados"]];
 
-interface Row { label: string; items: Game[] }
+interface Hist { screen: Screen; fk: string; top: number; game: string }
 
 const S = {
   api: null as unknown as Api,
   games: [] as Game[],
   connectors: [] as ConnectorStatus[],
+  steamWeb: null as SteamWebStatus | null,
+  profiles: [] as InputProfile[],
+  pad: "none" as PadKind,
+  screen: "home" as Screen,
+  history: [] as Hist[],
+  gameId: "",
+  filter: "all" as Filter,
+  store: "" as "" | "steam" | "shortcut",
+  sort: "recent" as Sort,
+  favs: [] as string[],
+  overlay: null as Overlay,
+  fk: "",
+  overlayFk: "",
+  themeIdx: 0,
+  accentIdx: 0,
+  motionOff: false,
+  askFolder: true,
+  installLib: "",
+  onboarded: false,
+  obStep: 0,
+  gameProfiles: {} as Record<string, string>,
+  installs: {} as Record<string, { pct: number | null; since: number; msg: string }>,
+  done: [] as { id: string; title: string }[],
+  libs: [] as LibInfo[],
+  sheetSel: "",
   installFor: null as Game | null,
   installPw: "",
   osk: { value: "", shift: false },
-  libs: [] as string[],
-  installLib: "",
-  installs: {} as Record<string, { pct: number | null; since: number; msg: string }>,
-  themeIdx: 0,
-  accentIdx: 0,
-  tab: 0,
-  row: 0,
-  col: 0,
-  rows: [] as Row[],
-  overlay: null as Overlay,
-  overlayFocus: 0,
-  pad: "none" as PadKind,
-  profiles: [] as InputProfile[],
-  /** Perfil de controle escolhido para cada jogo (id do jogo -> id do perfil). */
-  gameProfiles: {} as Record<string, string>,
-  steamWeb: null as SteamWebStatus | null,
-  /** Login por QR em andamento. */
+  confirm: null as null | { title: string; text: string; ok: string; danger?: boolean; run: () => void | Promise<void> },
   qr: null as null | { svg: string; scanned: boolean; interval: number },
+  steamMode: "choose" as "choose" | "key",
 };
 
-const steamConnected = () => !!(S.steamWeb?.hasKey || S.steamWeb?.loggedIn);
-const profileName = (id: string) => S.profiles.find((p) => p.id === id)?.name ?? id;
-const saveSettings = () =>
-  void S.api.saveSettings({ theme: theme().id, accent: S.accentIdx, gameProfiles: S.gameProfiles, installLib: S.installLib });
+// ---------- utilidades ----------
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const theme = (): Theme => THEMES[S.themeIdx];
 const glyph = () => GLYPHS[S.pad === "playstation" ? "playstation" : "xbox"];
+const steamConnected = () => !!(S.steamWeb?.hasKey || S.steamWeb?.loggedIn);
+const profileName = (id: string) => S.profiles.find((p) => p.id === id)?.name ?? id;
+const game = (id: string) => S.games.find((g) => g.id === id) ?? null;
+const nInstalls = () => Object.keys(S.installs).length;
 
-// ---------- dados ----------
-
-function sourceGames(source: Source, limit?: number): Game[] {
-  let list: Game[];
-  if (source === "recent") list = S.games.filter((g) => g.lastPlayed).sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0));
-  else if (source === "installed") list = S.games.filter((g) => g.installed);
-  else if (source === "notInstalled") list = S.games.filter((g) => !g.installed);
-  else if (source === "all") list = S.games;
-  else list = S.games.filter((g) => g.connector === source.slice("connector:".length));
-  list = limit ? list.slice(0, limit) : list;
-  if (source === "connector:steam" || (source === "notInstalled" && !steamConnected())) {
-    const label = steamConnected() ? "Conta Steam" : "Ver biblioteca completa";
-    const card: Game = { id: STEAM_ID, connector: "steam", sourceLabel: "Steam", title: label, installed: true, art: {} };
-    // Sem conta conectada, o convite vem primeiro; depois, vira um atalho discreto no fim.
-    list = steamConnected() ? [...list, card] : [card, ...list];
-  }
-  if (source === "connector:shortcut") {
-    list = [...list, { id: ADD_ID, connector: "shortcut", sourceLabel: "Atalho", title: "Adicionar atalho", installed: true, art: {} }];
-  }
-  return list;
-}
-
-function buildRows() {
-  const tab = theme().tabs[S.tab] ?? theme().tabs[0];
-  S.rows = tab.rows.map((r) => ({ label: r.label, items: sourceGames(r.source, r.limit) })).filter((r) => r.items.length);
-  S.row = Math.min(S.row, Math.max(0, S.rows.length - 1));
-  S.col = Math.min(S.col, Math.max(0, (S.rows[S.row]?.items.length ?? 1) - 1));
-}
-
-const focused = (): Game | null => S.rows[S.row]?.items[S.col] ?? null;
-
-async function refresh() {
-  try {
-    const [snap, web] = await Promise.all([S.api.refresh(), S.api.steamWebStatus().catch(() => null)]);
-    S.steamWeb = web;
-    const keep = focused()?.id;
-    S.games = snap.games;
-    S.connectors = snap.connectors;
-    buildRows();
-    if (keep) {
-      const r = S.rows.findIndex((row) => row.items.some((g) => g.id === keep));
-      if (r >= 0) { S.row = r; S.col = S.rows[r].items.findIndex((g) => g.id === keep); }
-    }
-    render();
-  } catch (e) {
-    toast(`Erro ao ler a biblioteca: ${e}`);
-  }
-}
-
-// ---------- formatação ----------
+const saveSettings = () =>
+  void S.api.saveSettings({
+    theme: theme().id, accent: S.accentIdx, gameProfiles: S.gameProfiles, installLib: S.installLib,
+    askFolder: S.askFolder, favs: S.favs, onboarded: S.onboarded, motionOff: S.motionOff,
+  });
 
 const rtf = new Intl.RelativeTimeFormat("pt-BR", { numeric: "auto" });
 function ago(ts?: number | null): string | null {
@@ -121,390 +92,748 @@ function hue(id: string) {
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
   return h;
 }
+const img = (url: string | null | undefined, cls: string) =>
+  url ? `<img class="${cls}" src="${esc(S.api.imageUrl(url))}" alt="" loading="lazy">` : "";
 
-function img(url: string | null | undefined, cls: string): string {
-  if (!url) return "";
-  return `<img class="${cls}" src="${esc(S.api.imageUrl(url))}" alt="" loading="lazy">`;
+let toastTimer = 0;
+export function toast(msg: string) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => t.classList.remove("on"), 3200);
 }
 
-// ---------- render ----------
+// ---------- dados ----------
 
-function render() {
-  const t = theme();
-  const app = $("#app");
-  app.dataset.blocks = t.layout.blocks.join(" ");
-  app.innerHTML = t.layout.blocks.map((b) => BLOCKS[b]()).join("");
-  bindPointer();
-  update();
-  renderOverlay();
-  tickClock();
-}
-
-const BLOCKS: Record<string, () => string> = {
-  header: () => {
-    const g = glyph();
-    const tabs = theme().tabs;
-    const status = S.connectors.filter((c) => c.message).map((c) => `${c.label}: ${c.message}`).join(" · ");
-    return `<header class="hd">
-      <div class="brand">OmniGaming Hub</div>
-      <nav class="tabs">${tabs.length > 1 ? `<kbd>${g.lb}</kbd>` : ""}${tabs
-        .map((tb, i) => `<span class="tab${i === S.tab ? " on" : ""}" data-tab="${i}">${esc(tb.name)}</span>`)
-        .join("")}${tabs.length > 1 ? `<kbd>${g.rb}</kbd>` : ""}</nav>
-      <div class="status">
-        ${status ? `<span class="warn" title="${esc(status)}">⚠ ${esc(status)}</span>` : ""}
-        <span>${S.pad === "none" ? "Sem controle" : S.pad === "playstation" ? "DualSense conectado" : "Controle conectado"}</span>
-        <span class="pill" data-open="theme"><kbd>${g.menu}</kbd> Temas</span>
-        <span class="clock" id="clock"></span>
-      </div>
-    </header>`;
-  },
-  hero: () => `<section class="hero" id="hero"></section>`,
-  shelves: () => `<section class="shelves"><div class="shelf-wrap" id="shelf-wrap">${S.rows
-    .map(
-      (r, ri) => `<div class="row" data-row="${ri}">
-        ${theme().layout.shelves.labels ? `<h2>${esc(r.label)}</h2>` : ""}
-        <div class="track">${r.items.map((g, ci) => card(g, ri, ci)).join("")}</div>
-      </div>`,
-    )
-    .join("")}${S.rows.length ? "" : emptyState()}</div></section>`,
-  footer: () => {
-    const g = glyph();
-    return `<footer class="ft">
-      <span><kbd class="round">${g.a}</kbd>Jogar</span>
-      <span><kbd class="round">${g.y}</kbd>Detalhes</span>
-      ${theme().tabs.length > 1 ? `<span><kbd>${g.lb} ${g.rb}</kbd>Trocar aba</span>` : ""}
-      <span><kbd>${g.menu}</kbd>Temas</span>
-      <span><kbd class="round">${g.x}</kbd>Controles</span>
-      <span class="dim">${S.games.length} ${S.games.length === 1 ? "jogo" : "jogos"} · ${S.connectors.filter((c) => c.ok).map((c) => c.label).join(", ")}</span>
-    </footer>`;
-  },
-};
-
-function emptyState() {
-  return `<div class="empty"><h2>Nenhum jogo encontrado</h2><p>Instale a Steam ou adicione um atalho na aba Biblioteca.</p></div>`;
-}
-
-function card(g: Game, ri: number, ci: number): string {
-  if (g.id === ADD_ID) {
-    return `<button class="card add" data-r="${ri}" data-c="${ci}" aria-label="Adicionar atalho"><span class="plus">+</span><span class="label">Adicionar atalho</span></button>`;
+async function refresh() {
+  try {
+    const [snap, web] = await Promise.all([S.api.refresh(), S.api.steamWebStatus().catch(() => null)]);
+    S.steamWeb = web;
+    S.games = snap.games;
+    S.connectors = snap.connectors;
+    render();
+  } catch (e) {
+    toast(`Erro ao ler a biblioteca: ${e}`);
   }
-  if (g.id === STEAM_ID) {
-    return `<button class="card add" data-r="${ri}" data-c="${ci}" aria-label="${esc(g.title)}"><span class="plus">${steamConnected() ? "⚙" : "☁"}</span><span class="label">${esc(g.title)}</span></button>`;
-  }
+}
+
+const recents = () => S.games.filter((g) => g.installed && g.lastPlayed).sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0));
+
+function libraryList(): Game[] {
+  let l = S.games.filter((g) => {
+    if (S.store && g.connector !== S.store) return false;
+    if (S.filter === "installed") return g.installed;
+    if (S.filter === "missing") return !g.installed;
+    if (S.filter === "fav") return S.favs.includes(g.id);
+    return true;
+  });
+  if (S.sort === "az") l = l.sort((a, b) => a.title.localeCompare(b.title, "pt-BR"));
+  else if (S.sort === "time") l = l.sort((a, b) => (b.playtimeMinutes ?? 0) - (a.playtimeMinutes ?? 0));
+  else l = l.sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0) || a.title.localeCompare(b.title, "pt-BR"));
+  return l;
+}
+
+// ---------- peças ----------
+
+type Hint = [keyof ReturnType<typeof glyph> | "lbrb", string];
+function hints(items: Hint[]): string {
+  const g = glyph();
+  return `<footer class="ft">${items
+    .map(([k, t]) => `<span>${k === "lbrb" ? `<kbd>${g.lb} ${g.rb}</kbd>` : k === "menu" ? `<kbd>${g.menu}</kbd>` : `<kbd class="round">${g[k]}</kbd>`}${esc(t)}</span>`)
+    .join("")}</footer>`;
+}
+
+function header(active: Screen): string {
+  const tabs: [Screen, string][] = [["home", "Início"], ["library", "Biblioteca"], ["downloads", "Downloads"], ["settings", "Ajustes"]];
+  const g = glyph();
+  const n = nInstalls();
+  const warn = S.connectors.filter((c) => c.message).map((c) => `${c.label}: ${c.message}`).join(" · ");
+  return `<header class="hd">
+    <div class="brand">OmniGaming <b>Hub</b></div>
+    <nav class="tabs"><kbd>${g.lb}</kbd>${tabs
+      .map(([s, name]) => `<button class="f tab${s === active ? " on" : ""}" data-k="tab:${s}" data-do="go" data-to="${s}">${name}${s === "downloads" && n ? `<i class="count">${n}</i>` : ""}</button>`)
+      .join("")}<kbd>${g.rb}</kbd></nav>
+    <div class="status">
+      ${warn ? `<span class="warn" title="${esc(warn)}">⚠ ${esc(warn)}</span>` : ""}
+      <span class="pad"><i class="dot${S.pad === "none" ? "" : " on"}"></i>${S.pad === "none" ? "Sem controle" : S.pad === "playstation" ? "DualSense" : "Controle"}</span>
+      <span class="clock" id="clock"></span>
+    </div></header>`;
+}
+
+function crumb(parent: string, title: string): string {
+  return `<div class="crumb"><kbd class="round">${glyph().b}</kbd><span>${esc(parent)}</span><i>/</i><b>${esc(title)}</b></div>`;
+}
+
+function badge(g: Game): string {
+  const ins = S.installs[g.id];
+  if (ins) return `<span class="st busy">${ins.pct == null ? "…" : `${ins.pct}%`}</span><span class="prog"><i style="width:${ins.pct ?? 0}%"></i></span>`;
+  if (!g.installed) return `<span class="st get">↓ Instalar</span>`;
+  return `<span class="st ok">Instalado</span>`;
+}
+
+function gcard(g: Game, k: string, first = false): string {
   const kind = theme().layout.shelves.card;
   const art = kind === "portrait" ? g.art.portrait : g.art.landscape;
-  return `<button class="card${g.installed ? "" : " ghost"}" data-id="${esc(g.id)}" data-r="${ri}" data-c="${ci}" aria-label="${esc(g.title)}" style="--h:${hue(g.id)}">
-    <span class="fallback">${esc(initials(g.title))}</span>
-    ${img(art, "art")}
-    <span class="badge">${esc(g.sourceLabel)}</span>
-    <span class="label">${esc(g.title)}</span>
-    ${S.installs[g.id] ? `<span class="prog"><i style="width:${S.installs[g.id].pct ?? 0}%"></i></span>` : ""}
+  return `<button class="f card${g.installed ? "" : " ghost"}" data-k="${esc(k)}" data-do="card" data-gid="${esc(g.id)}"${first ? " data-first" : ""} aria-label="${esc(g.title)}" style="--h:${hue(g.id)}">
+    <span class="fallback">${esc(initials(g.title))}</span>${img(art, "art")}
+    <span class="label">${esc(g.title)}</span>${badge(g)}${S.favs.includes(g.id) ? `<span class="fav">★</span>` : ""}
   </button>`;
 }
 
-/** Atualiza só o que muda com o foco, sem recriar a tela. */
-function update() {
-  document.querySelectorAll(".card.focus").forEach((e) => e.classList.remove("focus"));
-  document.querySelectorAll(".row").forEach((e) => e.classList.toggle("on", Number((e as HTMLElement).dataset.row) === S.row));
-  const rowEl = document.querySelector<HTMLElement>(`.row[data-row="${S.row}"]`);
-  const wrap = document.getElementById("shelf-wrap");
-  if (rowEl && wrap) {
-    wrap.style.transform = `translateY(${-rowEl.offsetTop}px)`;
-    const cardEl = rowEl.querySelector<HTMLElement>(`.card[data-c="${S.col}"]`);
-    cardEl?.classList.add("focus");
-    const track = rowEl.querySelector<HTMLElement>(".track")!;
-    const step = theme().layout.shelves.cardWidth + theme().layout.shelves.gap;
-    const room = track.parentElement!.clientWidth - 128 - step * 0.6;
-    track.style.transform = `translateX(${-Math.max(0, (S.col + 1) * step - room)}px)`;
-  }
-  updateHero();
-  const g = focused();
-  setBackgroundArt(g && !isPseudo(g) ? (g.art.hero ?? g.art.landscape ? S.api.imageUrl((g.art.hero ?? g.art.landscape)!) : null) : null);
+function shelf(title: string, list: Game[], key: string, first = false): string {
+  if (!list.length) return "";
+  return `<section class="shelf"><h2>${esc(title)}</h2><div class="track">${list.map((g, i) => gcard(g, `${key}:${g.id}`, first && i === 0)).join("")}</div></section>`;
 }
 
-// Imagens já carregadas (ou que falharam), para trocar sem piscar.
-const loaded = new Map<string, boolean>();
-function preload(url: string): Promise<boolean> {
-  const known = loaded.get(url);
-  if (known !== undefined) return Promise.resolve(known);
-  return new Promise((done) => {
-    const im = new Image();
-    im.onload = () => { loaded.set(url, true); done(true); };
-    im.onerror = () => { loaded.set(url, false); done(false); };
-    im.src = url;
-  });
+function btn(label: string, kbd: string | null, o: { primary?: boolean; k: string; act: string; extra?: string; first?: boolean; danger?: boolean }): string {
+  return `<button class="f btn${o.primary ? " primary" : ""}${o.danger ? " danger" : ""}" data-k="${o.k}" data-do="${o.act}"${o.first ? " data-first" : ""} ${o.extra ?? ""}>${kbd ? `<kbd class="round">${kbd}</kbd>` : ""}${label}</button>`;
 }
 
-let heroToken = 0;
-/**
- * O destaque é montado uma vez por render() e aqui só trocamos textos e imagens.
- * Imagem nova só entra depois de carregada, com fade cruzado entre duas camadas:
- * recriar o HTML a cada movimento fazia a tela piscar.
- */
-function updateHero() {
-  const hero = document.getElementById("hero");
-  if (!hero) return;
-  if (!hero.firstElementChild) {
-    hero.innerHTML = `
-      <div class="hero-art"><span class="fallback"></span><img class="layer" alt=""><img class="layer" alt=""></div>
-      <div class="info">
-        <div class="meta"><span class="src"></span><span class="when"></span></div>
-        <div class="title-slot"><img class="logo" alt=""><h1></h1></div>
-        <p class="desc"></p>
-        <div class="actions">
-          <button class="btn primary" data-act="a"><kbd class="round"></kbd><span class="lbl"></span></button>
-          <button class="btn second" data-act="y"><kbd class="round"></kbd>Detalhes</button>
-        </div>
-      </div>`;
+function empty(title: string, text: string, actions = ""): string {
+  return `<div class="empty"><h2>${esc(title)}</h2><p>${esc(text)}</p><div class="actions">${actions}</div></div>`;
+}
+
+function toggle(label: string, on: boolean, k: string, act: string, hint = ""): string {
+  return `<button class="f row-item" data-k="${k}" data-do="${act}" role="switch" aria-checked="${on}"><span><b>${esc(label)}</b>${hint ? `<small>${esc(hint)}</small>` : ""}</span><i class="sw${on ? " on" : ""}"></i></button>`;
+}
+
+// ---------- telas ----------
+
+function homeHtml(): string {
+  const g = glyph();
+  const t = theme();
+  const rec = recents();
+  const hero = rec[0] ?? S.games.find((x) => x.installed);
+  const installing = Object.keys(S.installs).map(game).filter(Boolean) as Game[];
+  const installed = S.games.filter((x) => x.installed && !rec.includes(x)).slice(0, 20);
+  let body = "";
+  if (!S.games.length) {
+    body = empty("Sua biblioteca está vazia", "Conecte a Steam ou adicione um atalho para começar.",
+      btn("Conectar lojas", g.a, { primary: true, k: "e:accounts", act: "go", extra: 'data-to="accounts" data-push="1"', first: true }) +
+      btn("Adicionar atalho", null, { k: "e:add", act: "add-open" }));
+  } else {
+    if (hero && t.layout.blocks.includes("hero")) {
+      const art = t.layout.hero.art === "hero" ? hero.art.hero ?? hero.art.landscape : hero.art.landscape;
+      body += `<section class="hero"><div class="info">
+        <span class="eyebrow">${rec.length ? "Continuar jogando" : "Instalado neste PC"}</span>
+        <h1>${esc(hero.title)}</h1>
+        <p class="meta">${[hero.sourceLabel, hours(hero.playtimeMinutes), ago(hero.lastPlayed) ? `última vez ${ago(hero.lastPlayed)!.toLowerCase()}` : null].filter(Boolean).join(" · ")}</p>
+        <div class="actions">${btn("Jogar", g.a, { primary: true, k: "hero:play", act: "play", extra: `data-gid="${esc(hero.id)}"`, first: true })}${btn("Detalhes", g.y, { k: "hero:open", act: "open-game", extra: `data-gid="${esc(hero.id)}"` })}</div>
+      </div><div class="hero-art" style="--h:${hue(hero.id)}"><span class="fallback">${esc(initials(hero.title))}</span>${img(art, "art")}</div></section>`;
+    }
+    const firstShelf = !(hero && t.layout.blocks.includes("hero"));
+    body += shelf("Jogados recentemente", rec.slice(0, 12), "rec", firstShelf);
+    body += shelf("Baixando agora", installing, "ins");
+    body += shelf(rec.length ? "Instalados neste PC" : "Seus jogos", rec.length ? installed : S.games.filter((x) => x.installed).slice(0, 20), "ins2", firstShelf && !rec.length);
+    if (!rec.length && !installing.length && !installed.length && !S.games.some((x) => x.installed)) body += shelf("Sua conta Steam", S.games.slice(0, 20), "own", true);
   }
-  const q = <T extends HTMLElement = HTMLElement>(sel: string) => hero.querySelector<T>(sel)!;
-  const g = focused();
+  return `${header("home")}<div class="screen">${body}</div>${hints([["a", "Jogar"], ["y", "Detalhes"], ["lbrb", "Trocar destino"], ["menu", "Ajustes"]])}`;
+}
+
+function libraryHtml(): string {
+  const g = glyph();
+  const list = libraryList();
+  const count = (f: (x: Game) => boolean) => S.games.filter((x) => (!S.store || x.connector === S.store) && f(x)).length;
+  const chip = (label: string, on: boolean, k: string, act: string, v: string, n?: number) =>
+    `<button class="f chip${on ? " on" : ""}" data-k="${k}" data-do="${act}" data-v="${v}">${label}${n != null ? `<small>${n}</small>` : ""}</button>`;
+  const hasSteam = S.games.some((x) => x.connector === "steam");
+  const hasShort = S.games.some((x) => x.connector === "shortcut");
+  const filters = `<div class="chips">${chip("Todos", S.filter === "all", "f:all", "filter", "all", count(() => true))}${chip("Instalados", S.filter === "installed", "f:installed", "filter", "installed", count((x) => x.installed))}${chip("Não instalados", S.filter === "missing", "f:missing", "filter", "missing", count((x) => !x.installed))}${chip("Favoritos", S.filter === "fav", "f:fav", "filter", "fav", count((x) => S.favs.includes(x.id)))}
+    <span class="grow"></span><button class="f sortbtn" data-k="sort" data-do="sort"><kbd class="round">${g.x}</kbd>Ordenar: <b>${SORTS.find((s) => s[0] === S.sort)![1]}</b></button></div>`;
+  const stores = hasSteam && hasShort ? `<div class="chips"><span class="lbl">Loja</span>${chip("Todas", !S.store, "s:all", "store", "")}${chip("Steam", S.store === "steam", "s:steam", "store", "steam")}${chip("Atalhos", S.store === "shortcut", "s:shortcut", "store", "shortcut")}</div>` : "";
+  const grid = list.length
+    ? `<div class="grid">${list.map((x, i) => gcard(x, `lib:${x.id}`, i === 0)).join("")}</div>`
+    : empty(S.games.length ? "Nada com esses filtros" : "Sua biblioteca está vazia",
+        S.games.length ? "Troque o filtro ou a loja para ver outros jogos." : "Conecte a Steam ou adicione um atalho.",
+        S.games.length ? btn("Limpar filtros", null, { k: "e:clear", act: "clear-filters", first: true }) : btn("Conectar lojas", g.a, { primary: true, k: "e:acc", act: "go", extra: 'data-to="accounts" data-push="1"', first: true }));
+  return `${header("library")}<div class="screen"><div class="filters">${filters}${stores}</div>${grid}</div>${hints([["a", "Abrir"], ["y", "Favoritar"], ["x", "Ordenar"], ["lbrb", "Trocar destino"]])}`;
+}
+
+function installLabel(id: string): string {
+  const i = S.installs[id];
+  return i.pct == null ? i.msg || "Aguardando a Steam iniciar o download…" : `Baixando… ${i.pct}%${i.msg && i.msg !== "Baixando…" ? ` · ${i.msg}` : ""}`;
+}
+
+function gameHtml(): string {
+  const g = game(S.gameId);
+  if (!g) return `${header("library")}<div class="screen">${empty("Jogo não encontrado", "Ele pode ter sido removido da biblioteca.", btn("Voltar", glyph().b, { k: "e:back", act: "back", first: true }))}</div>${hints([["b", "Voltar"]])}`;
   const gl = glyph();
-  const L = theme().layout.hero;
-  const isAdd = !g || isPseudo(g);
-  const isSteam = g?.id === STEAM_ID;
-  const token = ++heroToken;
+  const art = theme().layout.hero.art === "hero" ? g.art.hero ?? g.art.landscape : g.art.landscape;
+  const ins = S.installs[g.id];
+  const prof = S.gameProfiles[g.id] ?? "off";
+  const primary = ins
+    ? btn(`Instalando… ${ins.pct ?? 0}%`, gl.a, { primary: true, k: "g:primary", act: "go", extra: 'data-to="downloads" data-push="1"', first: true })
+    : g.installed ? btn("Jogar", gl.a, { primary: true, k: "g:primary", act: "play", extra: `data-gid="${esc(g.id)}"`, first: true })
+    : btn("Instalar", gl.a, { primary: true, k: "g:primary", act: "install", extra: `data-gid="${esc(g.id)}"`, first: true });
+  const fav = S.favs.includes(g.id);
+  const kv = (k: string, v: string) => `<div><small>${k}</small><b>${esc(v)}</b></div>`;
+  return `<div class="banner" style="--h:${hue(g.id)}"><span class="fallback">${esc(initials(g.title))}</span>${img(art, "art")}<i class="fade"></i>
+      ${crumb("Biblioteca", g.title)}
+      <div class="ttl"><h1>${esc(g.title)}</h1><div class="tags"><span>${esc(g.sourceLabel)}</span><span>${ins ? "Instalando" : g.installed ? "Instalado" : "Não instalado"}</span>${fav ? "<span>★ Favorito</span>" : ""}</div></div></div>
+    <div class="screen game"><div class="cols">
+      <div class="left"><div class="actions">${primary}${btn(fav ? "Desfavoritar" : "Favoritar", gl.y, { k: "g:fav", act: "fav", extra: `data-gid="${esc(g.id)}"` })}${btn("Mais…", gl.x, { k: "g:more", act: "more-open" })}</div>
+        <p class="note">${ins ? esc(installLabel(g.id)) : g.installed ? "Pronto para jogar." : g.connector === "steam" ? "Este jogo está na sua conta Steam, mas não está instalado neste PC." : ""}</p></div>
+      <div class="right"><div class="kv">${kv("Tempo jogado", hours(g.playtimeMinutes)?.replace(" jogadas", "") ?? "Sem registro")}${kv("Último acesso", ago(g.lastPlayed) ?? "Nunca")}${kv("Tamanho", gb(g.sizeBytes) ?? "Desconhecido")}${kv("Origem", g.sourceLabel)}</div>
+        <button class="f row-item" data-k="g:prof" data-do="cycle-profile" data-gid="${esc(g.id)}"><span><small>Controle neste jogo</small><b>${esc(profileName(prof))}</b></span><em>Trocar</em></button></div>
+    </div></div>${hints([["a", g.installed ? "Jogar" : "Instalar"], ["y", "Favoritar"], ["x", "Mais opções"], ["b", "Voltar"]])}`;
+}
 
-  hero.classList.toggle("no-game", isAdd);
-  q(".src").textContent = isAdd ? "" : g!.sourceLabel;
-  q(".when").textContent = isAdd ? "" : [ago(g!.lastPlayed), hours(g!.playtimeMinutes)].filter(Boolean).join(" · ");
-  q("h1").textContent = !g ? "OmniGaming Hub" : isSteam ? "Biblioteca da Steam" : g.title;
-  const desc = !g ? "Sua biblioteca aparece aqui."
-    : isSteam ? (steamConnected() ? `Biblioteca da conta conectada: ${S.steamWeb?.owned ?? 0} jogos. Gerencie ou desconecte aqui.` : "Mostre também os jogos que você tem na Steam mas não instalou. Entre com o QR code do app da Steam ou use uma chave da Web API.")
-    : isAdd ? "Coloque qualquer jogo ou emulador na sua biblioteca, mesmo fora de uma loja."
-    : g.installed ? ["Instalado", gb(g.sizeBytes)].filter(Boolean).join(" · ")
-      : S.installs[g.id] ? installText(g.id) : "Não instalado · aperte para instalar";
-  q(".desc").textContent = desc;
-  q(".desc").hidden = !isAdd && !L.showDescription;
-  q(".actions").hidden = !g;
-  q(".primary kbd").textContent = gl.a;
-  q(".second kbd").textContent = gl.y;
-  q(".second").hidden = isAdd;
-  q(".lbl").textContent = isSteam ? (steamConnected() ? "Gerenciar" : "Conectar") : isAdd ? "Adicionar" : !g!.installed ? "Instalar" : S.tab === 0 && S.row === 0 && g!.lastPlayed ? "Continuar" : "Jogar";
+function downloadsHtml(): string {
+  const ids = Object.keys(S.installs);
+  const item = (g: Game) => {
+    const i = S.installs[g.id];
+    return `<button class="f dl" data-k="dl:${esc(g.id)}" data-do="open-game" data-gid="${esc(g.id)}"${ids[0] === g.id ? " data-first" : ""}>
+      <span class="thumb" style="--h:${hue(g.id)}">${img(g.art.landscape, "art")}<b>${esc(initials(g.title))}</b></span>
+      <span class="body"><span class="t"><b>${esc(g.title)}</b><em data-pct="${esc(g.id)}">${i.pct == null ? "…" : `${i.pct}%`}</em></span>
+      <span class="bar"><i data-bar="${esc(g.id)}" style="width:${i.pct ?? 0}%"></i></span>
+      <small data-msg="${esc(g.id)}">${esc(installLabel(g.id))}</small></span></button>`;
+  };
+  const active = ids.map(game).filter(Boolean) as Game[];
+  const doneList = S.done.map((d) => `<div class="row-item static"><span><b>✓ ${esc(d.title)}</b><small>Instalado nesta sessão</small></span></div>`).join("");
+  const body = `${active.length ? `<h2 class="sec">Em andamento</h2><div class="stack">${active.map(item).join("")}</div>` : empty("Nenhum download em andamento", "Instale um jogo da sua biblioteca e o progresso aparece aqui.", btn("Ver jogos não instalados", null, { k: "e:miss", act: "show-missing", first: true }))}
+    ${S.done.length ? `<h2 class="sec">Concluídos</h2><div class="stack">${doneList}</div>` : ""}`;
+  return `${header("downloads")}<div class="screen narrow-screen">${body}</div>${hints([["a", "Abrir o jogo"], ["lbrb", "Trocar destino"]])}`;
+}
 
-  // arte
-  const art = q(".hero-art");
-  art.style.setProperty("--h", String(g ? hue(g.id) : 210));
-  q(".hero-art .fallback").textContent = g && !isAdd ? initials(g.title) : isSteam ? "☁" : "+";
-  const raw = isAdd ? null : L.art === "hero" ? g!.art.hero ?? g!.art.landscape : g!.art.landscape;
-  const url = raw ? S.api.imageUrl(raw) : null;
-  const layers = art.querySelectorAll<HTMLImageElement>("img.layer");
-  const shown = Array.from(layers).find((l) => l.classList.contains("on"));
-  if (!url) layers.forEach((l) => l.classList.remove("on"));
-  else if (shown?.dataset.src !== url) {
-    void preload(url).then((ok) => {
-      if (token !== heroToken) return; // o foco já mudou de novo
-      const next = Array.from(layers).find((l) => l !== shown)!;
-      if (!ok) { layers.forEach((l) => l.classList.remove("on")); return; }
-      next.dataset.src = url;
-      next.src = url;
-      next.classList.add("on");
-      shown?.classList.remove("on");
-    });
+function tile(title: string, text: string, icon: string, to: string, first = false): string {
+  return `<button class="f tile" data-k="t:${to}" data-do="go" data-to="${to}" data-push="1"${first ? " data-first" : ""}><i>${icon}</i><b>${title}</b><small>${esc(text)}</small></button>`;
+}
+
+function settingsHtml(): string {
+  const acc = S.steamWeb?.loggedIn ? `Steam: ${S.steamWeb.accountName ?? "conectada"}` : S.steamWeb?.hasKey ? "Steam: chave de API" : "Nenhuma loja conectada";
+  const n = S.games.filter((g) => g.connector === "shortcut").length;
+  return `${header("settings")}<div class="screen"><h2 class="sec">Ajustes</h2><p class="lead">Tudo que é do app fica aqui. O que é de um jogo fica na página dele.</p>
+    <div class="tiles">${tile("Contas e lojas", `${acc} · ${n} ${n === 1 ? "atalho" : "atalhos"}`, "☁", "accounts", true)}${tile("Controles", S.pad === "none" ? "Nenhum controle conectado" : "Perfis e teste de botões", "◎", "controls")}${tile("Aparência", `Tema ${theme().name}`, "◐", "appearance")}${tile("Instalação", S.installLib ? `Pasta padrão: ${S.installLib}` : "Pasta padrão e SteamCMD", "↓", "install-settings")}${tile("Sobre", "Versão 0.1 · licença GPLv3", "i", "about")}</div></div>${hints([["a", "Abrir"], ["lbrb", "Trocar destino"]])}`;
+}
+
+function accountsHtml(): string {
+  const g = glyph();
+  const w = S.steamWeb;
+  const nS = S.games.filter((x) => x.connector === "steam").length;
+  const nA = S.games.filter((x) => x.connector === "shortcut").length;
+  const conn = steamConnected();
+  const row = (name: string, state: string, ok: boolean, lines: string[], actions: string, soon = false) =>
+    `<div class="conn${soon ? " soon" : ""}"><span class="mark">${name[0]}</span><span class="info"><b>${name}<em class="${ok ? "ok" : ""}">${state}</em></b>${lines.map((l) => `<small>${esc(l)}</small>`).join("")}</span><span class="acts">${actions}</span></div>`;
+  return `<div class="screen top-pad">${crumb("Ajustes", "Contas e lojas")}<h2 class="sec">Contas e lojas</h2><p class="lead">De onde vêm os jogos da sua biblioteca.</p>
+    <div class="stack">
+    ${row("Steam", conn ? "Conectada" : "Não conectada", conn, conn ? [`${w?.loggedIn ? `Conta ${w.accountName ?? ""} · ` : ""}${nS} jogos na biblioteca`, w?.message ?? ""].filter(Boolean) : [`${nS} jogos instalados lidos deste PC`, "Conecte a conta para ver também os não instalados."],
+      conn ? btn("Sincronizar", g.a, { primary: true, k: "a:sync", act: "sync", first: true }) + btn("Gerenciar", null, { k: "a:steam", act: "go", extra: 'data-to="steam" data-push="1"' })
+        : btn("Conectar", g.a, { primary: true, k: "a:steam", act: "go", extra: 'data-to="steam" data-push="1"', first: true }))}
+    ${row("Atalhos manuais", `${nA} ${nA === 1 ? "atalho" : "atalhos"}`, true, ["Emuladores e jogos fora de lojas"], btn("Adicionar", null, { k: "a:add", act: "add-open" }))}
+    ${row("Epic Games", "Em breve", false, ["Previsto depois do primeiro lançamento"], "", true)}
+    ${row("GOG", "Em breve", false, ["Previsto depois do primeiro lançamento"], "", true)}
+    </div></div>${hints([["a", "Escolher"], ["b", "Voltar"]])}`;
+}
+
+function steamHtml(): string {
+  const g = glyph();
+  const w = S.steamWeb;
+  const step = (n: number, t: string, on: boolean) => `<span class="stp${on ? " on" : ""}"><i>${n}</i>${t}</span>`;
+  let main = "";
+  let steps = "";
+  if (S.qr) {
+    steps = `<div class="steps-bar">${step(1, "Método", false)}<hr>${step(2, "Ler o QR code", true)}<hr>${step(3, "Pronto", false)}</div>`;
+    main = `<div class="qr-row"><div class="qr-box" id="qr-box">${S.qr.svg}</div><div><h2>Leia com o app Steam</h2>
+      <ol class="steps"><li>Abra o app <b>Steam</b> no celular.</li><li>Use a leitura de QR code do app (ícone de QR code ou câmera).</li><li>Aponte para o código e confirme o login.</li></ol>
+      <p class="wait"><i></i><span id="qr-status">${S.qr.scanned ? "Código lido. Confirme no celular." : "Aguardando a leitura…"}</span></p>
+      <div class="actions">${btn("Cancelar", g.b, { k: "s:cancel", act: "qr-cancel", first: true })}${btn("Usar chave de API", g.y, { k: "s:key", act: "steam-key" })}</div></div></div>`;
+  } else if (w?.loggedIn || w?.hasKey) {
+    main = `<div class="panel"><h2>${w.loggedIn ? "Conectada por QR code" : "Conectada por chave de API"}</h2>
+      <p class="lead">${w.loggedIn ? `Conta <b>${esc(w.accountName ?? "")}</b>. O Hub guarda o login só neste PC.` : "A chave fica só neste PC."} ${w.owned} jogos na conta.${w.message ? ` ⚠ ${esc(w.message)}` : ""}</p>
+      <div class="actions">${btn("Sincronizar agora", g.a, { primary: true, k: "s:sync", act: "sync", first: true })}${w.loggedIn ? btn("Sair da conta", null, { k: "s:out", act: "steam-logout", danger: true }) : btn("Remover chave", null, { k: "s:out", act: "steam-disconnect", danger: true })}${w.hasKey ? "" : btn("Usar chave de API", null, { k: "s:key", act: "steam-key" })}</div></div>`;
+  } else if (S.steamMode === "key") {
+    steps = "";
+    main = `<form class="panel" id="steam-form"><h2>Chave da Steam Web API</h2><ol class="steps"><li>Abra <b>steamcommunity.com/dev/apikey</b> e entre com a sua conta.</li><li>Em "Domain name" escreva qualquer coisa (ex.: <i>localhost</i>) e confirme.</li><li>Copie a chave e cole abaixo.</li></ol>
+      ${btn("Abrir a página da chave", null, { k: "s:open", act: "open-apikey" })}
+      <label><span>Chave da Steam Web API</span><input class="f" data-k="s:key-in" name="key" autocomplete="off" spellcheck="false" placeholder="32 letras e números"></label>
+      <label><span>SteamID (opcional, 17 dígitos)</span><input class="f" data-k="s:sid-in" name="sid" autocomplete="off" value="${esc(w?.steamId ?? "")}"></label>
+      ${w?.message ? `<p class="bad">⚠ ${esc(w.message)}</p>` : ""}
+      <div class="actions"><button type="submit" class="f btn primary" data-k="s:save" data-first>Salvar chave</button>${btn("Voltar", g.b, { k: "s:back", act: "steam-choose" })}</div></form>`;
+  } else {
+    steps = `<div class="steps-bar">${step(1, "Método", true)}<hr>${step(2, "Ler o QR code", false)}<hr>${step(3, "Pronto", false)}</div>`;
+    main = `<h2>Como quer entrar?</h2><div class="choices">
+      <button class="f choice" data-k="s:qr" data-do="qr-start" data-first><i>▦</i><b>QR code <em>Recomendado</em></b><small>Aprove pelo app da Steam no celular. Sem digitar senha aqui.</small></button>
+      <button class="f choice" data-k="s:key" data-do="steam-key"><i>⌨</i><b>Chave da Web API</b><small>Cole uma chave gratuita da Steam. Precisa de teclado.</small></button></div>`;
   }
+  return `<div class="screen top-pad">${crumb("Contas e lojas", "Conectar Steam")}${steps}${main}</div>${hints(S.qr ? [["b", "Cancelar"], ["y", "Outro método"]] : [["a", "Escolher"], ["b", "Voltar"]])}`;
+}
 
-  // logo: só aparece se carregar; enquanto isso, o título em texto fica no lugar
-  const logo = q<HTMLImageElement>("img.logo");
-  const logoUrl = !isAdd && g!.art.logo ? S.api.imageUrl(g!.art.logo) : null;
-  const showLogo = (on: boolean) => { hero.classList.toggle("has-logo", on); };
-  if (!logoUrl) showLogo(false);
-  else if (loaded.get(logoUrl)) { logo.src = logoUrl; showLogo(true); }
-  else {
-    showLogo(false);
-    void preload(logoUrl).then((ok) => {
-      if (token !== heroToken || !ok) return;
-      logo.src = logoUrl;
-      showLogo(true);
-    });
+function controlsHtml(): string {
+  return `<div class="screen top-pad">${crumb("Ajustes", "Controles")}
+    <div class="ctl-grid">
+      <section><h3>Conectados</h3><div class="ctl-list" id="ctl-pads"><p class="dim">Procurando…</p></div></section>
+      <section><h3>Perfil agora <small class="dim">(cada jogo escolhe o seu na página dele)</small></h3>
+        <div class="ctl-list">${S.profiles.map((p, i) => `<button class="f ctl-item" data-k="p:${p.id}" data-do="set-profile" data-profile="${p.id}"${i === 0 ? " data-first" : ""}><b>${esc(p.name)}</b><small>${esc(p.description)}</small></button>`).join("")}</div></section>
+      <section class="live"><h3>Teste</h3>
+        <div class="sticks"><span class="stick"><i id="ls"></i></span><span class="stick"><i id="rs"></i></span></div>
+        <div class="trig"><span>LT</span><b><i id="lt"></i></b><span>RT</span><b><i id="rt"></i></b></div>
+        <div class="chips-test">${["a", "b", "x", "y", "lb", "rb", "back", "start", "guide", "ls", "rs", "up", "down", "left", "right"].map((b) => `<span class="chip-t" data-chip="${b}">${b.toUpperCase()}</span>`).join("")}</div></section>
+    </div>
+    <p class="drivers" id="ctl-drivers"></p>
+    <p class="dim">Durante um jogo, segure o botão ${S.pad === "playstation" ? "PS" : "Xbox"} (ou Back + Start) para voltar ao Hub.</p></div>${hints([["a", "Escolher"], ["b", "Voltar"]])}`;
+}
+
+function miniLayout(t: Theme): string {
+  return t.layout.blocks.map((b) => {
+    if (b === "hero") return `<i class="m-hero" style="background:${t.accents[0].c}"></i>`;
+    if (b === "shelves") return `<i class="m-shelf ${t.layout.shelves.card}" style="--c:${t.tokens.panel}"></i>`;
+    return `<i class="m-bar" style="background:${t.tokens.panel}"></i>`;
+  }).join("");
+}
+function describe(t: Theme): string {
+  const bg = { none: "fundo fixo", drift: "fundo animado", particles: "partículas", "art-blur": "arte do jogo no fundo" }[t.animation.background];
+  return `${t.layout.shelves.card === "portrait" ? "capas verticais" : "cartões largos"} · ${bg}`;
+}
+function themeCards(): string {
+  return `<div class="themes">${THEMES.map((x, i) => `<button class="f theme-card${i === S.themeIdx ? " on" : ""}" data-k="th:${i}" data-do="theme" data-i="${i}"${i === S.themeIdx ? " data-first" : ""} style="background:${x.tokens.panel};color:${x.tokens.text}"><span class="mini" style="background:${x.tokens.bg}">${miniLayout(x)}</span><b>${esc(x.name)}</b><small>${describe(x)}</small></button>`).join("")}</div>`;
+}
+
+function appearanceHtml(): string {
+  const t = theme();
+  return `<div class="screen top-pad">${crumb("Ajustes", "Aparência")}<h2 class="sec">Tema</h2><p class="lead">O layout muda junto: blocos, cartões e animações.</p>${themeCards()}
+    <h2 class="sec">Cor de destaque</h2><div class="swatches">${t.accents.map((a, i) => `<button class="f swatch${i === S.accentIdx ? " on" : ""}" data-k="ac:${i}" data-do="accent" data-i="${i}" style="background:${a.c}" aria-label="${esc(a.name)}"></button>`).join("")}</div>
+    <div class="stack narrow">${toggle("Reduzir movimento", S.motionOff, "mo", "toggle-motion", "Desliga animações de fundo e transições")}</div></div>${hints([["a", "Escolher"], ["b", "Voltar"]])}`;
+}
+
+function installSettingsHtml(): string {
+  const libs = S.libs.length ? S.libs.map((l) => `<button class="f row-item" data-k="il:${esc(l.path)}" data-do="default-lib" data-p="${esc(l.path)}"><span><b>${esc(l.path)}</b><small>${gb(l.freeBytes) ? `${gb(l.freeBytes)} livres` : ""}</small></span><i class="radio${S.installLib === l.path ? " on" : ""}"></i></button>`).join("") : `<p class="dim">${steamConnected() ? "Nenhuma pasta de biblioteca da Steam encontrada." : "Instale a Steam e conecte a conta para escolher pastas."}</p>`;
+  return `<div class="screen top-pad">${crumb("Ajustes", "Instalação")}<h2 class="sec">Pasta padrão</h2><p class="lead">Onde instalar os jogos da Steam por aqui.</p><div class="stack narrow">${libs}</div>
+    <div class="stack narrow">${toggle("Perguntar a pasta a cada instalação", S.askFolder, "ask", "toggle-ask", "Desligado: instala direto na pasta padrão")}</div>
+    <p class="lead">O Hub usa o SteamCMD, ferramenta oficial da Valve, para instalar na pasta escolhida. Na primeira vez ele pede a sua senha da Steam; depois lembra o login.</p></div>${hints([["a", "Escolher"], ["b", "Voltar"]])}`;
+}
+
+function aboutHtml(): string {
+  return `<div class="screen top-pad">${crumb("Ajustes", "Sobre")}<h2 class="sec">OmniGaming Hub</h2><p class="lead">Versão 0.1 (protótipo) · software livre, licença GPLv3.</p>
+    <div class="actions">${btn("Atualizar biblioteca", null, { k: "ab:refresh", act: "sync", first: true })}${btn("Rever a primeira execução", null, { k: "ab:ob", act: "onboarding" })}</div></div>${hints([["a", "Escolher"], ["b", "Voltar"]])}`;
+}
+
+function onboardingHtml(): string {
+  const g = glyph();
+  const dots = `<div class="dots">${[0, 1, 2, 3].map((i) => `<i class="${i === S.obStep ? "on" : ""}"></i>`).join("")}</div>`;
+  const nav = (next: string, first = true) => `<div class="actions center">${btn(next, g.a, { primary: true, k: "ob:next", act: "ob-next", first })}${S.obStep ? btn("Voltar", g.b, { k: "ob:back", act: "ob-back" }) : ""}</div>`;
+  let body = "";
+  if (S.obStep === 0) body = `<h1>Bem-vindo ao OmniGaming Hub</h1><p class="lead big">Todos os seus jogos num lugar só, feito para jogar do sofá com o controle.</p>${nav("Começar")}`;
+  else if (S.obStep === 1) body = `<h1>De onde vêm seus jogos?</h1><p class="lead big">Conecte o que você tem agora. Dá para mudar depois em Ajustes.</p>
+    <div class="choices"><button class="f choice" data-k="ob:steam" data-do="go" data-to="steam" data-push="1" data-first><i>☁</i><b>Steam</b><small>${steamConnected() ? "Já conectada." : "Entre com o QR code e veja a biblioteca inteira."}</small></button>
+    <button class="f choice" data-k="ob:add" data-do="add-open"><i>＋</i><b>Atalhos</b><small>Emuladores e jogos fora de lojas.</small></button></div>${nav("Continuar", false)}`;
+  else if (S.obStep === 2) body = `<h1>Seu controle</h1><p class="lead big">${S.pad === "none" ? "Nenhum controle detectado. Conecte por USB ou Bluetooth, ou use o teclado: setas, Enter e Esc." : `Controle detectado. Use o direcional para mover, ${g.a} para confirmar e ${g.b} para voltar.`}</p>${nav("Continuar")}`;
+  else body = `<h1>Escolha o visual</h1><p class="lead big">Cada tema muda o layout, não só as cores.</p>${themeCards()}${nav("Concluir", false)}`;
+  return `<div class="screen onboarding">${dots}${body}</div>`;
+}
+
+function screenHtml(): string {
+  switch (S.screen) {
+    case "home": return homeHtml();
+    case "library": return libraryHtml();
+    case "game": return gameHtml();
+    case "downloads": return downloadsHtml();
+    case "settings": return settingsHtml();
+    case "accounts": return accountsHtml();
+    case "steam": return steamHtml();
+    case "controls": return controlsHtml();
+    case "appearance": return appearanceHtml();
+    case "install-settings": return installSettingsHtml();
+    case "about": return aboutHtml();
+    case "onboarding": return onboardingHtml();
   }
 }
 
-// ---------- overlays ----------
+// ---------- janelas e folhas ----------
+
+function overlayHtml(): string {
+  const g = glyph();
+  if (S.overlay === "install") {
+    const gm = S.installFor!;
+    const libs = S.libs;
+    const rec = libs.length ? libs.reduce((a, b) => ((b.freeBytes ?? 0) > (a.freeBytes ?? 0) ? b : a)).path : "";
+    return `<div class="sheet" role="dialog" aria-label="Instalar ${esc(gm.title)}">
+      <div class="sh-head"><div><h2>Instalar ${esc(gm.title)}</h2><p>Escolha a pasta da biblioteca. O Hub baixa direto, sem abrir o seletor da Steam.</p></div></div>
+      <div class="folders">${libs.map((l, i) => `<button class="f folder${S.sheetSel === l.path ? " sel" : ""}" data-k="fo:${esc(l.path)}" data-do="pick-lib" data-p="${esc(l.path)}"${(S.sheetSel ? S.sheetSel === l.path : i === 0) ? " data-first" : ""}><b>${esc(l.path)}${l.path === rec && libs.length > 1 ? "<em>Mais espaço</em>" : ""}</b><small>${gb(l.freeBytes) ? `${gb(l.freeBytes)} livres` : "espaço livre desconhecido"}</small></button>`).join("")}</div>
+      <div class="sh-actions">${btn(`Instalar em ${esc(S.sheetSel.split(/[\\/]/).filter(Boolean).pop() || "…")}`, g.a, { primary: true, k: "in:go", act: "install-go" })}
+        ${btn(S.installPw ? `Senha: ${"•".repeat(Math.min(S.installPw.length, 12))}` : "Senha da Steam…", null, { k: "in:pw", act: "osk-open" })}
+        ${btn("Cancelar", g.b, { k: "in:cancel", act: "close" })}<span class="grow"></span>
+        <button class="f link" data-k="in:steam" data-do="install-steam">Deixar a Steam perguntar</button></div>
+      <p class="sh-note">Primeira vez? A senha só é pedida uma vez e não é guardada. Aprove depois o login no app Steam do celular, se ele pedir.</p></div>`;
+  }
+  if (S.overlay === "osk") {
+    const rows = ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm._@", "!#$%&*+=?/"];
+    const ch = (c: string) => (S.osk.shift ? c.toUpperCase() : c);
+    return `<div class="dialog osk" role="dialog" aria-label="Digitar senha"><h2>Senha da Steam</h2>
+      <div class="osk-val">${S.osk.value ? "•".repeat(S.osk.value.length) : "&nbsp;"}</div>
+      <div class="osk-grid">${rows.join("").split("").map((c, i) => `<button type="button" class="f btn key" data-k="k:${i}" data-do="osk-key" data-k2="${esc(ch(c))}"${i === 0 ? " data-first" : ""}>${esc(ch(c))}</button>`).join("")}</div>
+      <div class="row-actions">
+        <button type="button" class="f btn" data-k="o:shift" data-do="osk-shift">${S.osk.shift ? "abc" : "ABC"} <kbd class="round">${g.y}</kbd></button>
+        <button type="button" class="f btn" data-k="o:sp" data-do="osk-key" data-k2=" ">Espaço <kbd class="round">${g.x}</kbd></button>
+        <button type="button" class="f btn" data-k="o:del" data-do="osk-del">Apagar <kbd class="round">${g.b}</kbd></button>
+        <button type="button" class="f btn primary" data-k="o:ok" data-do="osk-ok">OK <kbd>${g.menu}</kbd></button>
+        <button type="button" class="f btn" data-k="o:cancel" data-do="osk-cancel">Cancelar</button></div></div>`;
+  }
+  if (S.overlay === "confirm" && S.confirm) {
+    const c = S.confirm;
+    return `<div class="dialog narrow" role="alertdialog" aria-label="${esc(c.title)}"><h2>${esc(c.title)}</h2><p class="lead">${esc(c.text)}</p>
+      <div class="row-actions">${btn("Cancelar", g.b, { primary: true, k: "c:no", act: "close", first: true })}${btn(esc(c.ok), null, { k: "c:ok", act: "confirm-ok", danger: !!c.danger })}</div></div>`;
+  }
+  if (S.overlay === "more") {
+    const gm = game(S.gameId);
+    const sid = gm?.id.startsWith("steam:") ? gm.id.slice(6) : null;
+    return `<div class="dialog narrow" role="dialog" aria-label="Mais opções"><h2>${esc(gm?.title ?? "")}</h2><div class="col-actions">
+      ${sid ? btn("Abrir na Comunidade Steam", null, { k: "m:web", act: "open-community", first: true, extra: `data-sid="${sid}"` }) : ""}
+      ${gm && shortcutLocalId(gm) ? btn("Remover atalho", null, { k: "m:rm", act: "remove-shortcut", danger: true, first: !sid }) : ""}
+      ${btn("Fechar", g.b, { k: "m:close", act: "close", first: !sid && !(gm && shortcutLocalId(gm)) })}</div></div>`;
+  }
+  if (S.overlay === "add") {
+    return `<form class="dialog narrow" role="dialog" aria-label="Adicionar atalho" id="add-form"><h2>Adicionar atalho</h2>
+      <label>Executável<span class="pick"><input class="f" data-k="ad:exe" name="exe" required placeholder="${isWindows ? "C:\\Jogos\\...\\jogo.exe" : "/home/voce/Jogos/.../jogo"}"><button type="button" class="f btn" data-k="ad:browse" data-do="browse" data-first>Procurar…</button></span></label>
+      <label>Nome<input class="f" data-k="ad:title" name="title" required autocomplete="off" placeholder="Ex.: Age of Empires II"></label>
+      <label>Argumentos (opcional)<input class="f" data-k="ad:args" name="args" autocomplete="off" placeholder="-windowed"></label>
+      <label>Capa vertical (URL ou arquivo, opcional)<input class="f" data-k="ad:art" name="portrait" autocomplete="off"></label>
+      <div class="row-actions"><button type="submit" class="f btn primary" data-k="ad:save">Salvar</button><button type="button" class="f btn" data-k="ad:cancel" data-do="close">Cancelar</button></div></form>`;
+  }
+  return "";
+}
 
 function renderOverlay() {
   const o = $("#overlay");
-  o.className = S.overlay ? "open" : "";
-  if (!S.overlay) { o.innerHTML = ""; return; }
-  const gl = glyph();
-  if (S.overlay === "theme") {
-    const t = theme();
-    o.innerHTML = `<div class="dialog" role="dialog" aria-label="Personalizar tema">
-      <div class="dlg-head"><h2>Personalizar tema</h2><span>← → tema · ↑ ↓ cor de destaque</span></div>
-      <div class="themes">${THEMES.map(
-        (x, i) => `<button class="theme-card${i === S.themeIdx ? " on" : ""}" data-theme="${i}" style="background:${x.tokens.panel};color:${x.tokens.text}">
-          <span class="mini" style="background:${x.tokens.bg}">${miniLayout(x)}</span>
-          <b>${esc(x.name)}</b><small>${describe(x)}</small></button>`,
-      ).join("")}</div>
-      <div class="accents"><span>Cor de destaque</span>${t.accents
-        .map((a, i) => `<button class="swatch${i === S.accentIdx ? " on" : ""}" data-accent="${i}" style="background:${a.c}" aria-label="${esc(a.name)}"></button>`)
-        .join("")}<span class="dim push"><kbd class="round">${gl.b}</kbd> Fechar</span></div>
-    </div>`;
-  } else if (S.overlay === "details") {
-    const g = focused()!;
-    const lines = [
-      ["Origem", g.sourceLabel],
-      ["Último acesso", ago(g.lastPlayed) ?? "Nunca"],
-      ["Tempo de jogo", hours(g.playtimeMinutes) ?? "Sem registro"],
-      ["Tamanho", gb(g.sizeBytes) ?? "Desconhecido"],
-      ["Situação", g.installed ? "Instalado" : "Não instalado"],
-    ];
-    o.innerHTML = `<div class="dialog narrow" role="dialog" aria-label="Detalhes">
-      <h2>${esc(g.title)}</h2>
-      <dl>${lines.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
-      <div class="col-actions">
-        <button class="btn primary nav" data-do="play">${g.installed ? "Jogar" : "Instalar"}</button>
-        <button class="btn nav" data-do="cycle-profile">Controle neste jogo: ${esc(profileName(S.gameProfiles[g.id] ?? "off"))}</button>
-        ${shortcutLocalId(g) ? `<button class="btn nav" data-do="remove">Remover atalho</button>` : ""}
-        <button class="btn nav" data-do="close">Voltar</button>
-      </div></div>`;
-  } else if (S.overlay === "controls") {
-    o.innerHTML = `<div class="dialog" role="dialog" aria-label="Controles">
-      <div class="dlg-head"><h2>Controles</h2><span><kbd class="round">${gl.b}</kbd> Fechar</span></div>
-      <div class="ctl-grid">
-        <section><h3>Conectados</h3><div class="ctl-list" id="ctl-pads"></div></section>
-        <section><h3>Modo agora <small class="dim">(para testar; cada jogo tem o seu em Detalhes)</small></h3>
-          <div class="ctl-list">${S.profiles.map((p) => `<button class="ctl-item nav" data-profile="${p.id}"><b>${esc(p.name)}</b><small>${esc(p.description)}</small></button>`).join("")}</div>
-        </section>
-        <section class="live"><h3>Teste</h3>
-          <div class="sticks"><span class="stick"><i id="ls"></i></span><span class="stick"><i id="rs"></i></span></div>
-          <div class="trig"><span>LT</span><b><i id="lt"></i></b><span>RT</span><b><i id="rt"></i></b></div>
-          <div class="chips">${["a", "b", "x", "y", "lb", "rb", "back", "start", "guide", "ls", "rs", "up", "down", "left", "right"]
-            .map((b) => `<span class="chip" data-chip="${b}">${b.toUpperCase()}</span>`).join("")}</div>
-        </section>
-      </div>
-      <p class="drivers" id="ctl-drivers"></p>
-      <p class="dim">Durante um jogo, segure o botão ${S.pad === "playstation" ? "PS" : "Xbox"} (ou Back + Start) para voltar ao Hub.</p>
-    </div>`;
-    o.querySelectorAll<HTMLElement>("[data-profile]").forEach((b) => (b.onclick = () => void S.api.inputSetProfile(b.dataset.profile!).then(pollControls)));
-    void pollControls();
-  } else if (S.overlay === "steam") {
-    o.innerHTML = S.qr ? steamQrView() : steamHomeView();
-    const f = document.getElementById("steam-form");
-    if (f) (f as HTMLFormElement).onsubmit = (e) => { e.preventDefault(); void saveSteam(); };
-  } else if (S.overlay === "install") {
-    const g = S.installFor!;
-    const libs = [...S.libs].sort((x, y) => (y === S.installLib ? 1 : 0) - (x === S.installLib ? 1 : 0));
-    o.innerHTML = `<form class="dialog narrow" role="dialog" aria-label="Instalar ${esc(g.title)}" id="install-form">
-      <h2>Instalar ${esc(g.title)}</h2>
-      <p class="desc">Em qual pasta da Steam instalar? O Hub baixa direto, sem abrir o seletor da Steam.</p>
-      ${libs.map((l, i) => `<button type="button" class="btn nav${i === 0 ? " primary" : ""}" data-do="install-lib" data-lib="${esc(l)}">${esc(l)}</button>`).join("")}
-      <button type="button" class="btn nav" data-do="osk-open">Senha da Steam: ${S.installPw ? "•".repeat(Math.min(S.installPw.length, 16)) : "não informada"}</button>
-      <p class="desc">A senha só é necessária na primeira instalação e não é guardada. Depois, aprove o login no app Steam do celular, se ele pedir.</p>
-      <div class="row-actions">
-        <button type="button" class="btn nav" data-do="install-steam">Deixar a Steam perguntar</button>
-        <button type="button" class="btn nav" data-do="close">Cancelar</button>
-      </div></form>`;
-  } else if (S.overlay === "osk") {
-    const rows = ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm._@", "!#$%&*+=?/"];
-    const ch = (c: string) => (S.osk.shift ? c.toUpperCase() : c);
-    o.innerHTML = `<div class="dialog osk" role="dialog" aria-label="Digitar senha">
-      <h2>Senha da Steam</h2>
-      <div class="osk-val">${S.osk.value ? "•".repeat(S.osk.value.length) : "&nbsp;"}</div>
-      <div class="osk-grid">${rows.join("").split("").map((c) => `<button type="button" class="btn nav key" data-do="osk-key" data-k="${esc(ch(c))}">${esc(ch(c))}</button>`).join("")}</div>
-      <div class="row-actions">
-        <button type="button" class="btn nav" data-do="osk-shift">${S.osk.shift ? "abc" : "ABC"} <kbd>${gl.y}</kbd></button>
-        <button type="button" class="btn nav" data-do="osk-key" data-k=" ">Espaço <kbd>${gl.x}</kbd></button>
-        <button type="button" class="btn nav" data-do="osk-del">Apagar <kbd>${gl.b}</kbd></button>
-        <button type="button" class="btn primary nav" data-do="osk-ok">OK <kbd>${gl.menu}</kbd></button>
-        <button type="button" class="btn nav" data-do="osk-cancel">Cancelar</button>
-      </div></div>`;
-  } else if (S.overlay === "add") {
-    o.innerHTML = `<form class="dialog narrow" role="dialog" aria-label="Adicionar atalho" id="add-form">
-      <h2>Adicionar atalho</h2>
-      <label>Nome<input class="nav" name="title" required autocomplete="off" placeholder="Ex.: Age of Empires II"></label>
-      <label>Executável<span class="pick"><input class="nav" name="exe" required placeholder="${isWindows ? "C:\\Jogos\\...\\jogo.exe" : "/home/voce/Jogos/.../jogo"}"><button type="button" class="btn nav" data-do="browse">Procurar…</button></span></label>
-      <label>Argumentos (opcional)<input class="nav" name="args" autocomplete="off" placeholder="-windowed"></label>
-      <label>Capa vertical (URL ou arquivo, opcional)<input class="nav" name="portrait" autocomplete="off"></label>
-      <div class="row-actions"><button type="submit" class="btn primary nav">Salvar</button><button type="button" class="btn nav" data-do="close">Cancelar</button></div>
-    </form>`;
-    $<HTMLFormElement>("#add-form").onsubmit = (e) => { e.preventDefault(); saveShortcut(); };
+  o.className = S.overlay ? `open ${S.overlay}` : "";
+  o.innerHTML = S.overlay ? overlayHtml() : "";
+  if (!S.overlay) return;
+  const f = document.getElementById("add-form");
+  if (f) (f as HTMLFormElement).onsubmit = (e) => { e.preventDefault(); void saveShortcut(); };
+  const first = o.querySelector<HTMLElement>(".f[data-first]") ?? o.querySelector<HTMLElement>(".f");
+  if (S.overlayFk) {
+    const keep = o.querySelector<HTMLElement>(`[data-k="${CSS.escape(S.overlayFk)}"]`);
+    if (keep) { focusEl(keep, false); return; }
   }
-  o.querySelectorAll<HTMLElement>("[data-do]").forEach((b) => (b.onclick = () => overlayDo(b.dataset.do!, b)));
-  o.querySelectorAll<HTMLElement>("[data-theme]").forEach((b) => (b.onclick = () => pickTheme(Number(b.dataset.theme))));
-  o.querySelectorAll<HTMLElement>("[data-accent]").forEach((b) => (b.onclick = () => pickAccent(Number(b.dataset.accent))));
-  focusOverlayItem();
+  if (first) focusEl(first, false);
 }
 
-function steamHomeView(): string {
-  const w = S.steamWeb;
-  const acc = w?.accounts.find((a) => a.steamId === w.steamId);
-  return `<form class="dialog narrow" role="dialog" aria-label="Biblioteca da Steam" id="steam-form">
-      <h2>Biblioteca da Steam</h2>
-      ${w?.loggedIn
-        ? `<p class="desc">Conectado como <b>${esc(w.accountName || acc?.name || "sua conta")}</b>. O Hub guarda o login só neste PC.</p>
-           <button type="button" class="btn nav" data-do="steam-logout">Sair da conta</button>`
-        : `<p class="desc">Para mostrar também os jogos que você tem mas não instalou, entre com a sua conta Steam. Você aprova pelo app da Steam no celular, sem digitar senha aqui.</p>
-           <button type="button" class="btn primary nav" data-do="qr-start">Entrar com QR code</button>`}
-      <details class="alt"${w?.hasKey ? " open" : ""}>
-        <summary class="nav" tabindex="0">Ou use uma chave da Steam Web API</summary>
-        <ol class="steps">
-          <li>Abra <b>steamcommunity.com/dev/apikey</b> e entre com a sua conta.</li>
-          <li>Em "Domain name" escreva qualquer coisa (ex.: <i>localhost</i>) e confirme.</li>
-          <li>Copie a chave e cole abaixo.</li>
-        </ol>
-        <button type="button" class="btn nav" data-do="open-apikey">Abrir a página da chave</button>
-        <label><span>Chave da Steam Web API${w?.hasKey ? " (já salva; cole outra para trocar)" : ""}</span><input class="nav" name="key" autocomplete="off" spellcheck="false" placeholder="32 letras e números"></label>
-        <label><span>Conta${acc ? `: <b>${esc(acc.name)}</b> (detectada neste PC)` : ""}</span><input class="nav" name="sid" autocomplete="off" placeholder="SteamID (opcional, 17 dígitos)" value="${esc(w?.steamId ?? "")}"></label>
-        <div class="row-actions">
-          <button type="submit" class="btn nav">Salvar chave</button>
-          ${w?.hasKey ? `<button type="button" class="btn nav" data-do="steam-disconnect">Remover chave</button>` : ""}
-        </div>
-      </details>
-      ${w?.message ? `<p class="bad">⚠ ${esc(w.message)}</p>` : ""}
-      <div class="row-actions"><button type="button" class="btn nav" data-do="close">Fechar</button></div>
-    </form>`;
+function openOverlay(o: Overlay) { S.overlay = o; S.overlayFk = ""; renderOverlay(); }
+function closeOverlay() {
+  S.overlay = null;
+  S.overlayFk = "";
+  renderOverlay();
+  restoreFocus();
 }
 
-function steamQrView(): string {
-  const q = S.qr!;
-  return `<div class="dialog narrow" role="dialog" aria-label="Entrar com QR code">
-      <h2>Entrar com QR code</h2>
-      <ol class="steps">
-        <li>Abra o app <b>Steam</b> no celular.</li>
-        <li>Use a leitura de QR code do app (ícone de QR code ou câmera).</li>
-        <li>Aponte para o código abaixo e confirme o login.</li>
-      </ol>
-      <div class="qr-box" id="qr-box">${q.svg}</div>
-      <p class="desc" id="qr-status">${q.scanned ? "Código lido. Confirme no celular." : "Aguardando você ler o código…"}</p>
-      <div class="row-actions"><button type="button" class="btn nav" data-do="qr-cancel">Cancelar</button></div>
-    </div>`;
+// ---------- foco e navegação ----------
+
+const rootEl = () => (S.overlay ? $("#overlay") : $("#app"));
+const focusables = () => Array.from(rootEl().querySelectorAll<HTMLElement>(".f")).filter((e) => e.offsetParent !== null && !(e as HTMLButtonElement).disabled);
+
+function focusEl(el: HTMLElement, smooth = true) {
+  el.focus({ preventScroll: true });
+  el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: smooth ? "smooth" : "auto" });
+  if (S.overlay) S.overlayFk = el.dataset.k ?? ""; else S.fk = el.dataset.k ?? "";
+  const gid = el.dataset.gid;
+  const gm = gid ? game(gid) : null;
+  if (gm && !S.overlay) {
+    const u = gm.art.hero ?? gm.art.landscape;
+    if (u) setBackgroundArt(S.api.imageUrl(u));
+  }
 }
+
+function restoreFocus() {
+  const r = $("#app");
+  const el = (S.fk ? r.querySelector<HTMLElement>(`[data-k="${CSS.escape(S.fk)}"]`) : null) ?? r.querySelector<HTMLElement>(".f[data-first]") ?? r.querySelector<HTMLElement>(".f");
+  if (el && !S.overlay) focusEl(el, false);
+}
+
+function move(dir: "up" | "down" | "left" | "right") {
+  const items = focusables();
+  const cur = items.find((e) => e === document.activeElement);
+  if (!cur) { if (items[0]) focusEl(items[0]); return; }
+  const c = cur.getBoundingClientRect();
+  const cx = c.left + c.width / 2, cy = c.top + c.height / 2;
+  let best: HTMLElement | null = null, bestD = Infinity;
+  for (const el of items) {
+    if (el === cur) continue;
+    const r = el.getBoundingClientRect();
+    const dx = r.left + r.width / 2 - cx, dy = r.top + r.height / 2 - cy;
+    const ok = dir === "up" ? dy < -8 : dir === "down" ? dy > 8 : dir === "left" ? dx < -8 : dx > 8;
+    if (!ok) continue;
+    const vertical = dir === "up" || dir === "down";
+    const along = vertical ? Math.abs(dy) : Math.abs(dx);
+    const across = vertical ? Math.abs(dx) : Math.abs(dy);
+    const d = along + across * (vertical ? 2 : 6);
+    if (d < bestD) { bestD = d; best = el; }
+  }
+  if (best) focusEl(best);
+}
+
+// ---------- navegação entre telas ----------
+
+function pushHist() {
+  S.history.push({ screen: S.screen, fk: S.fk, top: $(".screen")?.scrollTop ?? 0, game: S.gameId });
+}
+
+function go(screen: Screen, o: { push?: boolean; game?: string } = {}) {
+  if (S.screen === "steam" && screen !== "steam") qrStop();
+  if (o.push) pushHist(); else if (MAIN.includes(screen)) S.history = [];
+  if (o.game !== undefined) S.gameId = o.game;
+  S.screen = screen;
+  S.fk = "";
+  if (screen === "steam") S.steamMode = "choose";
+  render(true);
+  if (screen === "install-settings") void loadLibs().then(() => { if (S.screen === "install-settings") render(); });
+}
+
+function back() {
+  const h = S.history.pop();
+  if (h) {
+    if (S.screen === "steam") qrStop();
+    S.screen = h.screen; S.fk = h.fk; S.gameId = h.game;
+    render();
+    const sc = $(".screen"); if (sc) sc.scrollTop = h.top;
+    restoreFocus();
+    return;
+  }
+  if (!MAIN.includes(S.screen) && S.screen !== "onboarding") go(S.screen === "game" ? "library" : "settings");
+}
+
+function render(resetScroll = false) {
+  const app = $("#app");
+  const top = resetScroll ? 0 : app.querySelector(".screen")?.scrollTop ?? 0;
+  app.dataset.screen = S.screen;
+  app.innerHTML = screenHtml();
+  const sc = app.querySelector(".screen"); if (sc) sc.scrollTop = top;
+  if (!S.overlay) restoreFocus();
+  tickClock();
+  const f = document.getElementById("steam-form");
+  if (f) (f as HTMLFormElement).onsubmit = (e) => { e.preventDefault(); void saveSteam(); };
+  if (S.screen === "controls") void pollControls();
+  if (S.screen === "game") { const gm = game(S.gameId); const u = gm && (gm.art.hero ?? gm.art.landscape); if (u) setBackgroundArt(S.api.imageUrl(u)); }
+}
+
+async function loadLibs() {
+  S.libs = await S.api.steamLibraries().catch(() => []);
+}
+
+// ---------- ações ----------
+
+async function play(g: Game) {
+  const prof = S.gameProfiles[g.id] ?? "off";
+  toast(prof === "off" ? `Abrindo ${g.title}…` : `Abrindo ${g.title} · ${profileName(prof)}`);
+  try {
+    await S.api.inputSetProfile(prof);
+    await S.api.launch(g.id);
+  } catch (e) {
+    toast(`Não foi possível abrir: ${e}`);
+  }
+}
+
+async function beginInstall(g: Game) {
+  if (S.installs[g.id]) { go("downloads", { push: true }); return; }
+  await loadLibs();
+  if (steamConnected() && g.connector === "steam" && S.libs.length) {
+    if (!S.askFolder && S.libs.some((l) => l.path === S.installLib)) { await startInstall(g, S.installLib); return; }
+    S.installFor = g;
+    S.sheetSel = S.libs.some((l) => l.path === S.installLib) ? S.installLib : S.libs.reduce((a, b) => ((b.freeBytes ?? 0) > (a.freeBytes ?? 0) ? b : a)).path;
+    openOverlay("install");
+    return;
+  }
+  await startInstall(g);
+}
+
+async function startInstall(g: Game, library?: string, password?: string) {
+  toast(library ? `Instalando ${g.title} em ${library}…` : `Pedindo a instalação de ${g.title} à Steam…`);
+  try {
+    await S.api.install(g.id, library, password);
+    if (library && library !== S.installLib) { S.installLib = library; saveSettings(); }
+    S.installs[g.id] = { pct: null, since: Date.now(), msg: "" };
+    render();
+    void pollInstalls();
+  } catch (e) { toast(`Não foi possível instalar: ${e}`); }
+}
+
+let installTimer = 0;
+async function pollInstalls() {
+  window.clearTimeout(installTimer);
+  const ids = Object.keys(S.installs);
+  if (!ids.length) return;
+  let finished = false;
+  for (const id of ids) {
+    const p = await S.api.installProgress(id).catch(() => null);
+    const gm = game(id);
+    const title = gm?.title ?? "Jogo";
+    if (p?.error) {
+      delete S.installs[id]; finished = true;
+      toast(`${title}: ${p.error}`);
+      if (/senha/i.test(p.error) && gm && !S.overlay) void beginInstall(gm).then(() => toast("Digite a senha da Steam e instale de novo."));
+    } else if (p?.installed) {
+      delete S.installs[id]; finished = true;
+      S.done.unshift({ id, title });
+      toast(`${title} instalado!`);
+    } else if (p?.started || p?.message) {
+      const cur = S.installs[id];
+      cur.msg = p.message ?? "";
+      if (p.started) cur.pct = p.bytes_total ? Math.min(99, Math.floor((p.bytes_done / p.bytes_total) * 100)) : 0;
+      const sel = (a: string) => document.querySelector<HTMLElement>(`[data-${a}="${CSS.escape(id)}"]`);
+      const bar = sel("bar"); if (bar) bar.style.width = `${cur.pct ?? 0}%`;
+      const pct = sel("pct"); if (pct) pct.textContent = cur.pct == null ? "…" : `${cur.pct}%`;
+      const msg = sel("msg"); if (msg) msg.textContent = installLabel(id);
+      document.querySelectorAll<HTMLElement>(`.card[data-gid="${CSS.escape(id)}"] .prog i`).forEach((e) => (e.style.width = `${cur.pct ?? 0}%`));
+      document.querySelectorAll<HTMLElement>(`.card[data-gid="${CSS.escape(id)}"] .st`).forEach((e) => (e.textContent = cur.pct == null ? "…" : `${cur.pct}%`));
+      const note = document.querySelector<HTMLElement>(".game .note"); if (note && S.screen === "game" && S.gameId === id) note.textContent = installLabel(id);
+    } else if (Date.now() - S.installs[id].since > 300_000) {
+      delete S.installs[id]; finished = true;
+      toast(`A Steam não começou a instalar ${title}. Confirme a janela dela, se ela abriu.`);
+    }
+  }
+  if (finished) await refresh();
+  installTimer = window.setTimeout(pollInstalls, 2000);
+}
+
+function applyTheme() {
+  const t = theme();
+  applyTokens(t, t.accents[S.accentIdx] ?? t.accents[0]);
+  document.body.dataset.motion = S.motionOff ? "off" : "on";
+  setBackground(t, S.motionOff);
+  render();
+  saveSettings();
+}
+
+function cycleProfile(id: string) {
+  const ids = ["off", ...S.profiles.map((p) => p.id).filter((x) => x !== "off")];
+  const next = ids[(ids.indexOf(S.gameProfiles[id] ?? "off") + 1) % ids.length];
+  if (next === "off") delete S.gameProfiles[id]; else S.gameProfiles[id] = next;
+  saveSettings();
+  render();
+}
+
+function confirmDo(c: NonNullable<typeof S.confirm>) { S.confirm = c; openOverlay("confirm"); }
+
+async function doAction(what: string, el: HTMLElement) {
+  const gid = el.dataset.gid ?? "";
+  const gm = gid ? game(gid) : null;
+  switch (what) {
+    case "go": go(el.dataset.to as Screen, { push: !!el.dataset.push }); break;
+    case "back": back(); break;
+    case "close": closeOverlay(); break;
+    case "card":
+      if (!gm) break;
+      if (S.screen === "home" && gm.installed) void play(gm); else go("game", { push: true, game: gm.id });
+      break;
+    case "open-game": if (gm) go("game", { push: true, game: gm.id }); break;
+    case "play": if (gm) void play(gm); break;
+    case "install": if (gm) void beginInstall(gm); break;
+    case "fav": if (gm) toggleFav(gm); break;
+    case "filter": S.filter = el.dataset.v as Filter; S.fk = `f:${S.filter}`; render(); break;
+    case "store": S.store = el.dataset.v as "" | "steam" | "shortcut"; S.fk = `s:${S.store || "all"}`; render(); break;
+    case "sort": cycleSort(); break;
+    case "clear-filters": S.filter = "all"; S.store = ""; render(); break;
+    case "show-missing": S.filter = "missing"; go("library"); break;
+    case "sync": toast("Atualizando a biblioteca…"); await refresh(); toast(S.steamWeb?.message ? `Steam: ${S.steamWeb.message}` : `${S.games.length} jogos na biblioteca`); break;
+    case "more-open": openOverlay("more"); break;
+    case "open-community": void S.api.openUrl(`https://steamcommunity.com/app/${el.dataset.sid}`).catch(() => toast("Não foi possível abrir o link")); closeOverlay(); break;
+    case "remove-shortcut": {
+      const g2 = game(S.gameId);
+      if (g2) confirmDo({ title: `Remover ${g2.title}?`, text: "O atalho some da biblioteca. O jogo em si não é apagado.", ok: "Remover", danger: true, run: async () => { await S.api.removeShortcut(shortcutLocalId(g2)!); S.history = []; go("library"); await refresh(); toast("Atalho removido"); } });
+      break;
+    }
+    case "confirm-ok": { const c = S.confirm; closeOverlay(); S.confirm = null; await c?.run(); break; }
+    case "cycle-profile": cycleProfile(gid); break;
+    case "add-open": openOverlay("add"); break;
+    case "browse": {
+      const path = await S.api.pickExe();
+      if (path) {
+        const f = $<HTMLFormElement>("#add-form");
+        (f.elements.namedItem("exe") as HTMLInputElement).value = path;
+        const title = f.elements.namedItem("title") as HTMLInputElement;
+        if (!title.value) title.value = path.split(/[\\/]/).pop()!.replace(/\.(exe|bat|lnk|url|sh|AppImage)$/i, "");
+        const save = f.querySelector<HTMLElement>('[data-k="ad:save"]'); if (save) focusEl(save);
+      }
+      break;
+    }
+    case "theme": S.themeIdx = Number(el.dataset.i); S.accentIdx = 0; applyTheme(); break;
+    case "accent": S.accentIdx = Number(el.dataset.i); applyTheme(); break;
+    case "toggle-motion": S.motionOff = !S.motionOff; applyTheme(); break;
+    case "toggle-ask": S.askFolder = !S.askFolder; saveSettings(); render(); break;
+    case "default-lib": S.installLib = el.dataset.p ?? ""; saveSettings(); render(); break;
+    case "set-profile": await S.api.inputSetProfile(el.dataset.profile!); void pollControls(); break;
+    case "pick-pad": await S.api.inputSelectPad(Number(el.dataset.pad)); break;
+    // instalar
+    case "pick-lib": S.sheetSel = el.dataset.p ?? ""; S.overlayFk = "in:go"; renderOverlay(); break;
+    case "install-go": {
+      const g2 = S.installFor; const lib = S.sheetSel; const pw = S.installPw || undefined; S.installPw = "";
+      closeOverlay();
+      if (g2 && lib) await startInstall(g2, lib, pw);
+      break;
+    }
+    case "install-steam": { const g2 = S.installFor; closeOverlay(); if (g2) await startInstall(g2); break; }
+    // teclado na tela
+    case "osk-open": S.osk = { value: S.installPw, shift: false }; openOverlay("osk"); break;
+    case "osk-key": S.osk.value += el.dataset.k2 ?? ""; oskRefresh(); break;
+    case "osk-del": S.osk.value = S.osk.value.slice(0, -1); oskRefresh(); break;
+    case "osk-shift": S.osk.shift = !S.osk.shift; oskRefresh(); break;
+    case "osk-ok": S.installPw = S.osk.value; openOverlay("install"); S.overlayFk = "in:pw"; renderOverlay(); break;
+    case "osk-cancel": openOverlay("install"); S.overlayFk = "in:pw"; renderOverlay(); break;
+    // Steam
+    case "qr-start": await qrStart(); break;
+    case "qr-cancel": qrStop(); S.steamMode = "choose"; render(); break;
+    case "steam-key": qrStop(); S.steamMode = "key"; render(); break;
+    case "steam-choose": S.steamMode = "choose"; render(); break;
+    case "open-apikey": void S.api.openUrl("https://steamcommunity.com/dev/apikey").catch(() => toast("Abra steamcommunity.com/dev/apikey no navegador")); break;
+    case "steam-logout": confirmDo({ title: "Sair da conta Steam?", text: "Os jogos não instalados deixam de aparecer. Você pode entrar de novo quando quiser.", ok: "Sair da conta", danger: true, run: async () => { await S.api.steamLogout(); toast("Você saiu da conta Steam"); await refresh(); } }); break;
+    case "steam-disconnect": confirmDo({ title: "Remover a chave?", text: "Os jogos não instalados deixam de aparecer.", ok: "Remover", danger: true, run: async () => { await S.api.steamWebConfigure(null, null); await refresh(); } }); break;
+    // primeira execução
+    case "ob-next": if (S.obStep >= 3) { S.onboarded = true; saveSettings(); go("home"); } else { S.obStep++; S.fk = ""; render(); } break;
+    case "ob-back": S.obStep = Math.max(0, S.obStep - 1); S.fk = ""; render(); break;
+    case "onboarding": S.obStep = 0; S.history = []; go("onboarding"); break;
+  }
+}
+
+function toggleFav(g: Game) {
+  const i = S.favs.indexOf(g.id);
+  if (i >= 0) S.favs.splice(i, 1); else S.favs.push(g.id);
+  saveSettings();
+  toast(i >= 0 ? `${g.title} saiu dos favoritos` : `${g.title} nos favoritos`);
+  render();
+}
+
+function cycleSort() {
+  S.sort = SORTS[(SORTS.findIndex((s) => s[0] === S.sort) + 1) % SORTS.length][0];
+  S.fk = "sort";
+  render();
+}
+
+function oskRefresh() { renderOverlay(); }
+
+// ---------- Steam: QR e chave ----------
 
 let qrTimer = 0;
 async function qrStart() {
   try {
     const r = await S.api.steamQrStart();
     S.qr = { svg: r.svg, scanned: false, interval: r.intervalMs };
-    S.overlayFocus = 0;
-    renderOverlay();
+    S.fk = "";
+    render();
     qrTimer = window.setTimeout(qrPoll, S.qr.interval);
-  } catch (e) {
-    toast(String(e));
-  }
+  } catch (e) { toast(String(e)); }
 }
 
 async function qrPoll() {
-  if (!S.qr || S.overlay !== "steam") return;
+  if (!S.qr || S.screen !== "steam") return;
   try {
     const r = await S.api.steamQrPoll();
     if (!S.qr) return;
     if (r.state === "done") {
       S.qr = null;
-      closeOverlay();
       toast("Conta conectada. Buscando sua biblioteca…");
       await refresh();
       const w = S.steamWeb;
       toast(w?.message ? `Steam: ${w.message}` : `${w?.owned ?? 0} jogos da sua conta Steam`);
+      if (S.history.length) back(); else go("accounts");
       return;
     }
     S.qr.scanned = r.scanned;
     if (r.svg) { S.qr.svg = r.svg; const box = document.getElementById("qr-box"); if (box) box.innerHTML = r.svg; }
     const st = document.getElementById("qr-status");
-    if (st) st.textContent = r.scanned ? "Código lido. Confirme no celular." : "Aguardando você ler o código…";
+    if (st) st.textContent = r.scanned ? "Código lido. Confirme no celular." : "Aguardando a leitura…";
     qrTimer = window.setTimeout(qrPoll, S.qr.interval);
   } catch (e) {
     S.qr = null;
-    renderOverlay();
+    render();
     toast(String(e));
   }
 }
@@ -514,151 +843,19 @@ function qrStop() {
   if (S.qr) { S.qr = null; void S.api.steamQrCancel(); }
 }
 
-function miniLayout(t: Theme): string {
-  const parts = t.layout.blocks.map((b) => {
-    if (b === "hero") return `<i class="m-hero" style="background:${t.accents[0].c}"></i>`;
-    if (b === "shelves") return `<i class="m-shelf ${t.layout.shelves.card}" style="--c:${t.tokens.panel}"></i>`;
-    return `<i class="m-bar" style="background:${t.tokens.panel}"></i>`;
-  });
-  return parts.join("");
-}
-
-function describe(t: Theme): string {
-  const bg = { none: "fundo fixo", drift: "fundo animado", particles: "partículas", "art-blur": "arte do jogo no fundo" }[t.animation.background];
-  return `${t.layout.shelves.card === "portrait" ? "capas verticais" : "cartões largos"} · ${bg}`;
-}
-
-// Só o que está visível (itens dentro de um <details> fechado não recebem foco).
-const overlayItems = () => Array.from(document.querySelectorAll<HTMLElement>("#overlay .nav")).filter((e) => e.offsetParent !== null);
-function focusOverlayItem() {
-  const items = overlayItems();
-  if (!items.length) return;
-  S.overlayFocus = Math.max(0, Math.min(items.length - 1, S.overlayFocus));
-  items[S.overlayFocus].focus();
-}
-
-function openOverlay(o: Overlay) {
-  S.overlay = o;
-  S.overlayFocus = 0;
-  renderOverlay();
-}
-
-function closeOverlay() {
-  qrStop();
-  S.overlay = null;
-  renderOverlay();
-  $("#app").focus();
-}
-
-/** Redesenha o teclado na tela mantendo o foco na mesma tecla. */
-function oskRefresh() {
-  const keep = S.overlayFocus;
-  renderOverlay();
-  S.overlayFocus = keep;
-  focusOverlayItem();
-}
-
-/** Move o foco para a tecla mais próxima na direção pedida (grade do teclado). */
-function oskMove(a: "up" | "down" | "left" | "right") {
-  const items = overlayItems();
-  const cur = items[S.overlayFocus];
-  if (!cur) return;
-  const c = cur.getBoundingClientRect();
-  const cx = c.left + c.width / 2, cy = c.top + c.height / 2;
-  let best = -1, bestD = Infinity;
-  items.forEach((el, i) => {
-    if (i === S.overlayFocus) return;
-    const r = el.getBoundingClientRect();
-    const dx = r.left + r.width / 2 - cx, dy = r.top + r.height / 2 - cy;
-    const ok = a === "up" ? dy < -8 : a === "down" ? dy > 8 : a === "left" ? dx < -8 : dx > 8;
-    if (!ok) return;
-    const along = a === "up" || a === "down" ? Math.abs(dy) : Math.abs(dx);
-    const across = a === "up" || a === "down" ? Math.abs(dx) : Math.abs(dy);
-    const d = along + across * 3;
-    if (d < bestD) { bestD = d; best = i; }
-  });
-  if (best >= 0) { S.overlayFocus = best; focusOverlayItem(); }
-}
-
-async function overlayDo(what: string, el?: HTMLElement) {
-  const g = focused();
-  if (what === "close") closeOverlay();
-  else if (what === "open-apikey") void S.api.openUrl("https://steamcommunity.com/dev/apikey").catch(() => toast("Abra steamcommunity.com/dev/apikey no navegador"));
-  else if (what === "install-lib" || what === "install-steam") {
-    const lib = what === "install-lib" ? el?.dataset.lib : undefined;
-    const pw = S.installPw || undefined;
-    S.installPw = "";
-    const game = S.installFor;
-    closeOverlay();
-    if (game) await startInstall(game, lib, pw);
-  }
-  else if (what === "osk-open") { S.osk = { value: S.installPw, shift: false }; openOverlay("osk"); }
-  else if (what === "osk-key") { S.osk.value += el?.dataset.k ?? ""; oskRefresh(); }
-  else if (what === "osk-del") { S.osk.value = S.osk.value.slice(0, -1); oskRefresh(); }
-  else if (what === "osk-shift") { S.osk.shift = !S.osk.shift; oskRefresh(); }
-  else if (what === "osk-ok") { S.installPw = S.osk.value; openOverlay("install"); }
-  else if (what === "osk-cancel") openOverlay("install");
-  else if (what === "qr-start") await qrStart();
-  else if (what === "qr-cancel") { qrStop(); renderOverlay(); }
-  else if (what === "steam-logout") {
-    await S.api.steamLogout();
-    closeOverlay();
-    toast("Você saiu da conta Steam");
-    await refresh();
-  }
-  else if (what === "steam-disconnect") {
-    await S.api.steamWebConfigure(null, null);
-    closeOverlay();
-    toast("Chave removida");
-    await refresh();
-  }
-  else if (what === "cycle-profile" && g) {
-    const ids = S.profiles.map((p) => p.id);
-    const cur = ids.indexOf(S.gameProfiles[g.id] ?? "off");
-    const next = ids[(cur + 1) % ids.length];
-    if (next === "off") delete S.gameProfiles[g.id];
-    else S.gameProfiles[g.id] = next;
-    saveSettings();
-    const keep = S.overlayFocus;
-    renderOverlay();
-    S.overlayFocus = keep;
-    focusOverlayItem();
-  }
-  else if (what === "play" && g) { closeOverlay(); play(g); }
-  else if (what === "remove" && g) {
-    const id = shortcutLocalId(g);
-    if (id) await S.api.removeShortcut(id);
-    closeOverlay();
-    toast(`${g.title} removido`);
-    await refresh();
-  } else if (what === "browse") {
-    const path = await S.api.pickExe();
-    if (path) {
-      const f = $<HTMLFormElement>("#add-form");
-      (f.elements.namedItem("exe") as HTMLInputElement).value = path;
-      const title = f.elements.namedItem("title") as HTMLInputElement;
-      if (!title.value) title.value = path.split(/[\\/]/).pop()!.replace(/\.(exe|bat|lnk|url)$/i, "");
-    }
-  }
-}
-
 async function saveSteam() {
   const f = $<HTMLFormElement>("#steam-form");
   const v = (n: string) => (f.elements.namedItem(n) as HTMLInputElement).value.trim();
   const key = v("key") || null;
   if (!key && !S.steamWeb?.hasKey) { toast("Cole a chave da Steam Web API"); return; }
   try {
-    // sem chave nova, mantém a atual: o núcleo só troca o SteamID
     await S.api.steamWebConfigure(key ?? "__keep__", v("sid") || null);
-  } catch (e) {
-    toast(String(e));
-    return;
-  }
-  closeOverlay();
+  } catch (e) { toast(String(e)); return; }
   toast("Buscando sua biblioteca na Steam…");
   await refresh();
   const w = S.steamWeb;
   toast(w?.message ? `Steam: ${w.message}` : `${w?.owned ?? 0} jogos da sua conta Steam`);
+  if (S.history.length) back(); else go("accounts");
 }
 
 async function saveShortcut() {
@@ -667,17 +864,14 @@ async function saveShortcut() {
   if (!v("title") || !v("exe")) { toast("Preencha nome e executável"); return; }
   try {
     await S.api.addShortcut({
-      title: v("title"),
-      exe: v("exe"),
+      title: v("title"), exe: v("exe"),
       args: v("args") ? v("args").match(/"[^"]*"|\S+/g)!.map((a) => a.replace(/^"|"$/g, "")) : [],
       art: v("portrait") ? { portrait: v("portrait") } : {},
     });
     closeOverlay();
     toast(`${v("title")} adicionado`);
     await refresh();
-  } catch (e) {
-    toast(`Não foi possível salvar: ${e}`);
-  }
+  } catch (e) { toast(`Não foi possível salvar: ${e}`); }
 }
 
 // ---------- controles ----------
@@ -686,21 +880,19 @@ let ctlTimer = 0;
 let lastPads = "";
 async function pollControls() {
   clearTimeout(ctlTimer);
-  if (S.overlay !== "controls") return;
+  if (S.screen !== "controls") return;
   let st: InputStatus;
   try { st = await S.api.inputStatus(); } catch { return; }
-  if (S.overlay !== "controls") return;
+  if (S.screen !== "controls") return;
   const padsKey = st.pads.map((p) => `${p.id}:${p.selected}`).join(",");
   const list = document.getElementById("ctl-pads");
-  if (list && padsKey !== lastPads) {
+  if (list && (padsKey !== lastPads || !list.querySelector(".ctl-item, p.dim:not(:only-child)"))) {
     lastPads = padsKey;
-    const focusedIdx = S.overlayFocus;
+    const hadFocus = list.contains(document.activeElement);
     list.innerHTML = st.pads.length
-      ? st.pads.map((p) => `<button class="ctl-item nav${p.selected ? " on" : ""}" data-pad="${p.id}"><b>${esc(p.name)}</b><small>${{ xbox: "Xbox", playstation: "PlayStation", nintendo: "Nintendo", generic: "Genérico" }[p.family]}${p.selected ? " · em uso" : ""}</small></button>`).join("")
+      ? st.pads.map((p) => `<button class="f ctl-item${p.selected ? " on" : ""}" data-k="pad:${p.id}" data-do="pick-pad" data-pad="${p.id}"><b>${esc(p.name)}</b><small>${{ xbox: "Xbox", playstation: "PlayStation", nintendo: "Nintendo", generic: "Genérico" }[p.family]}${p.selected ? " · em uso" : ""}</small></button>`).join("")
       : `<p class="dim">Nenhum controle encontrado. Conecte por USB ou Bluetooth.</p>`;
-    list.querySelectorAll<HTMLElement>("[data-pad]").forEach((b) => (b.onclick = () => void S.api.inputSelectPad(Number(b.dataset.pad))));
-    S.overlayFocus = focusedIdx;
-    focusOverlayItem();
+    if (hadFocus) restoreFocus();
   }
   document.querySelectorAll<HTMLElement>("[data-profile]").forEach((b) => b.classList.toggle("on", b.dataset.profile === st.profile));
   document.querySelectorAll<HTMLElement>("[data-chip]").forEach((c) => c.classList.toggle("on", st.pressed.includes(c.dataset.chip!)));
@@ -720,103 +912,10 @@ async function pollControls() {
       st.error ? `<span class="bad">⚠ ${esc(st.error)}</span>` : "",
     ].filter(Boolean).join("");
   }
-  ctlTimer = window.setTimeout(pollControls, 80);
+  ctlTimer = window.setTimeout(pollControls, 120);
 }
 
-// ---------- ações ----------
-
-async function play(g: Game) {
-  if (g.id === ADD_ID) { openOverlay("add"); return; }
-  if (g.id === STEAM_ID) { openOverlay("steam"); return; }
-  if (!g.installed) {
-    if (S.installs[g.id]) { toast(installText(g.id)); return; }
-    const libs = steamConnected() && g.connector === "steam" ? await S.api.steamLibraries().catch(() => []) : [];
-    if (libs.length) {
-      S.libs = libs; S.installFor = g;
-      if (!libs.includes(S.installLib)) S.installLib = libs[0];
-      openOverlay("install");
-      return;
-    }
-    await startInstall(g);
-    return;
-  }
-  const prof = S.gameProfiles[g.id] ?? "off";
-  toast(prof === "off" ? `Abrindo ${g.title}…` : `Abrindo ${g.title} · ${profileName(prof)}`);
-  try {
-    await S.api.inputSetProfile(prof);
-    await S.api.launch(g.id);
-  } catch (e) {
-    toast(`Não foi possível abrir: ${e}`);
-  }
-}
-
-async function startInstall(g: Game, library?: string, password?: string) {
-  toast(library ? `Instalando ${g.title} em ${library}…` : `Pedindo a instalação de ${g.title} à Steam…`);
-  try {
-    await S.api.install(g.id, library, password);
-    if (library) { S.installLib = library; saveSettings(); }
-    S.installs[g.id] = { pct: null, since: Date.now(), msg: "" };
-    render();
-    void pollInstalls();
-  } catch (e) { toast(`Não foi possível instalar: ${e}`); }
-}
-
-function installText(id: string): string {
-  const p = S.installs[id]?.pct;
-  const m = S.installs[id]?.msg;
-  return p == null ? (m || "Aguardando a Steam iniciar o download…") : `Baixando… ${p}%`;
-}
-
-let installTimer = 0;
-async function pollInstalls() {
-  window.clearTimeout(installTimer);
-  const ids = Object.keys(S.installs);
-  if (!ids.length) return;
-  let finished = false;
-  for (const id of ids) {
-    const p = await S.api.installProgress(id).catch(() => null);
-    const title = S.games.find((g) => g.id === id)?.title ?? "Jogo";
-    if (p?.error) {
-      delete S.installs[id]; finished = true;
-      toast(`${title}: ${p.error}`);
-    } else if (p?.installed) {
-      delete S.installs[id]; finished = true;
-      toast(`${title} instalado!`);
-    } else if (p?.started || p?.message) {
-      S.installs[id].msg = p.message ?? "";
-      if (p.started) S.installs[id].pct = p.bytes_total ? Math.min(99, Math.floor((p.bytes_done / p.bytes_total) * 100)) : 0;
-      const bar = document.querySelector<HTMLElement>(`.card[data-id="${CSS.escape(id)}"] .prog i`);
-      if (bar) bar.style.width = `${S.installs[id].pct}%`;
-    } else if (Date.now() - S.installs[id].since > 300_000) {
-      delete S.installs[id]; finished = true;
-      toast(`A Steam não começou a instalar ${title}. Confirme a janela dela, se ela abriu.`);
-    }
-  }
-  if (finished) await refresh(); else update();
-  installTimer = window.setTimeout(pollInstalls, 2000);
-}
-
-function pickTheme(i: number) {
-  S.themeIdx = (i + THEMES.length) % THEMES.length;
-  S.accentIdx = 0;
-  S.tab = 0; S.row = 0; S.col = 0;
-  applyTheme();
-}
-
-function pickAccent(i: number) {
-  const n = theme().accents.length;
-  S.accentIdx = (i + n) % n;
-  applyTheme();
-}
-
-function applyTheme() {
-  const t = theme();
-  applyTokens(t, t.accents[S.accentIdx] ?? t.accents[0]);
-  setBackground(t);
-  buildRows();
-  render();
-  saveSettings();
-}
+// ---------- entrada ----------
 
 window.addEventListener("keydown", (e) => {
   if (S.overlay !== "osk" || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -829,88 +928,56 @@ window.addEventListener("keydown", (e) => {
   }
 }, true);
 
+const focusedEl = () => document.activeElement as HTMLElement | null;
+const click = () => { const el = focusedEl(); if (el && (el.tagName === "BUTTON" || el.tagName === "SUMMARY" || el.tagName === "A")) el.click(); };
+const fgame = () => { const id = focusedEl()?.dataset.gid; return id ? game(id) : null; };
+
 function onAction(a: Action) {
-  if (S.overlay === "theme") {
-    if (a === "left" || a === "right") pickTheme(S.themeIdx + (a === "right" ? 1 : -1));
-    else if (a === "up" || a === "down") pickAccent(S.accentIdx + (a === "down" ? 1 : -1));
-    else if (a === "a" || a === "b" || a === "menu") closeOverlay();
-    return;
-  }
   if (S.overlay === "osk") {
-    if (a === "up" || a === "down" || a === "left" || a === "right") oskMove(a);
-    else if (a === "a") overlayItems()[S.overlayFocus]?.click();
-    else if (a === "b") void overlayDo("osk-del");
-    else if (a === "y") void overlayDo("osk-shift");
-    else if (a === "x") void overlayDo("osk-key", Object.assign(document.createElement("i"), { dataset: { k: " " } }) as HTMLElement);
-    else if (a === "menu") void overlayDo("osk-ok");
+    if (a === "up" || a === "down" || a === "left" || a === "right") move(a);
+    else if (a === "a") click();
+    else if (a === "b") void doAction("osk-del", document.body);
+    else if (a === "y") void doAction("osk-shift", document.body);
+    else if (a === "x") void doAction("osk-key", Object.assign(document.createElement("i"), { dataset: { k2: " " } }) as HTMLElement);
+    else if (a === "menu") void doAction("osk-ok", document.body);
     return;
   }
   if (S.overlay) {
-    if (a === "b") closeOverlay();
-    else if (a === "up" || a === "left") { S.overlayFocus--; focusOverlayItem(); }
-    else if (a === "down" || a === "right") { S.overlayFocus++; focusOverlayItem(); }
-    else if (a === "a") {
-      const el = overlayItems()[S.overlayFocus];
-      if (el && (el.tagName === "BUTTON" || el.tagName === "SUMMARY")) el.click();
-    }
+    if (a === "b") { if (S.overlay === "install" || S.overlay === "confirm" || S.overlay === "more" || S.overlay === "add") closeOverlay(); }
+    else if (a === "up" || a === "down" || a === "left" || a === "right") move(a);
+    else if (a === "a") click();
     return;
   }
-  const row = S.rows[S.row];
-  const g = focused();
   switch (a) {
-    case "left": S.col = Math.max(0, S.col - 1); break;
-    case "right": S.col = Math.min((row?.items.length ?? 1) - 1, S.col + 1); break;
-    case "up": case "down": {
-      const r = Math.max(0, Math.min(S.rows.length - 1, S.row + (a === "up" ? -1 : 1)));
-      if (r !== S.row) { S.row = r; S.col = Math.min(S.col, S.rows[r].items.length - 1); }
-      break;
-    }
+    case "up": case "down": case "left": case "right": move(a); return;
+    case "a": click(); return;
+    case "b": back(); return;
     case "lb": case "rb": {
-      const n = theme().tabs.length;
-      if (n < 2) return;
-      S.tab = (S.tab + (a === "rb" ? 1 : n - 1)) % n;
-      S.row = 0; S.col = 0;
-      buildRows();
-      render();
+      if (!MAIN.includes(S.screen) && S.screen !== "game") return;
+      const cur = S.screen === "game" ? 1 : MAIN.indexOf(S.screen);
+      go(MAIN[(cur + (a === "rb" ? 1 : MAIN.length - 1)) % MAIN.length]);
       return;
     }
-    case "a": if (g) play(g); return;
-    case "y": if (g && !isPseudo(g)) openOverlay("details"); return;
-    case "menu": openOverlay("theme"); return;
-    case "x": openOverlay("controls"); return;
-    case "view": void refresh(); toast("Biblioteca atualizada"); return;
-    default: return;
+    case "menu": if (S.screen !== "onboarding") go("settings"); return;
+    case "view": void doAction("sync", document.body); return;
+    case "y": {
+      const g = fgame() ?? (S.screen === "game" ? game(S.gameId) : null);
+      if (!g) return;
+      if (S.screen === "home") go("game", { push: true, game: g.id });
+      else toggleFav(g);
+      return;
+    }
+    case "x":
+      if (S.screen === "library") cycleSort();
+      else if (S.screen === "game") openOverlay("more");
+      return;
   }
-  update();
 }
 
-function bindPointer() {
-  document.querySelectorAll<HTMLElement>(".card").forEach((c) => {
-    c.onclick = () => {
-      const r = Number(c.dataset.r), col = Number(c.dataset.c);
-      if (r === S.row && col === S.col) onAction("a");
-      else { S.row = r; S.col = col; update(); }
-    };
-  });
-  document.querySelectorAll<HTMLElement>("[data-tab]").forEach((t) => {
-    t.onclick = () => { S.tab = Number(t.dataset.tab); S.row = 0; S.col = 0; buildRows(); render(); };
-  });
-  document.querySelectorAll<HTMLElement>("[data-open]").forEach((t) => (t.onclick = () => openOverlay("theme")));
-  const hero = document.getElementById("hero");
-  if (hero) hero.onclick = (e) => {
-    const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
-    if (act) onAction(act as Action);
-  };
-}
-
-let toastTimer = 0;
-export function toast(msg: string) {
-  const t = $("#toast");
-  t.textContent = msg;
-  t.classList.add("on");
-  clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => t.classList.remove("on"), 2600);
-}
+document.addEventListener("click", (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLElement>("[data-do]");
+  if (el) void doAction(el.dataset.do!, el);
+});
 
 function tickClock() {
   const c = document.getElementById("clock");
@@ -927,22 +994,30 @@ export async function start() {
   if (ti >= 0) S.themeIdx = ti;
   if (typeof saved.accent === "number") S.accentIdx = Math.min(saved.accent, theme().accents.length - 1);
   if (typeof saved.installLib === "string") S.installLib = saved.installLib;
+  if (typeof saved.askFolder === "boolean") S.askFolder = saved.askFolder;
+  if (typeof saved.motionOff === "boolean") S.motionOff = saved.motionOff;
+  if (typeof saved.onboarded === "boolean") S.onboarded = saved.onboarded;
+  if (Array.isArray(saved.favs)) S.favs = saved.favs as string[];
   if (saved.gameProfiles && typeof saved.gameProfiles === "object") S.gameProfiles = saved.gameProfiles as Record<string, string>;
   S.profiles = await S.api.inputProfiles().catch(() => []);
-  S.api.onReturnToHub(() => { closeOverlay(); toast("De volta ao Hub"); void refresh(); });
-  const t = theme();
-  applyTokens(t, t.accents[S.accentIdx]);
-  setBackground(t);
-  render();
+  S.api.onReturnToHub(() => { if (S.overlay) closeOverlay(); toast("De volta ao Hub"); void refresh(); });
+  applyTokensNow();
+  if (!S.onboarded) S.screen = "onboarding";
+  render(true);
   startInput({
     onAction,
-    onPadChange: (kind) => { S.pad = kind; if (!S.overlay) render(); },
+    onPadChange: (kind) => { S.pad = kind; if (!S.overlay && S.screen !== "controls") render(); },
   });
   setInterval(tickClock, 10_000);
-  // Ao voltar de um jogo, relê a biblioteca (último acesso, novos instalados).
   let last = 0;
   window.addEventListener("focus", () => { if (Date.now() - last > 5000) { last = Date.now(); void refresh(); } });
-  addEventListener("resize", () => update());
   await refresh();
   tickClock();
+}
+
+function applyTokensNow() {
+  const t = theme();
+  applyTokens(t, t.accents[S.accentIdx] ?? t.accents[0]);
+  document.body.dataset.motion = S.motionOff ? "off" : "on";
+  setBackground(t, S.motionOff);
 }
