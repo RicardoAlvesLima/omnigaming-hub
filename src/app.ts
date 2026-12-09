@@ -9,11 +9,11 @@ import { setBackground, setBackgroundArt } from "./background";
 import { GLYPHS, startInput, type Action, type PadKind } from "./input";
 import { applyTokens, THEMES, type Theme } from "./theme";
 import { cloneTheme, exportTheme, isTheme, q, QUESTIONS, STEPS, type Opt, type Question } from "./style";
-import type { ConnectorStatus, Game, InputProfile, InputStatus, LibInfo, SteamWebStatus } from "./types";
+import type { XboxStatus, ConnectorStatus, Game, InputProfile, InputStatus, LibInfo, SteamWebStatus } from "./types";
 
 type Screen =
   | "home" | "library" | "downloads" | "settings" | "game"
-  | "accounts" | "controls" | "appearance" | "install-settings" | "about" | "steam" | "onboarding" | "style" | "style-adv";
+  | "accounts" | "controls" | "appearance" | "install-settings" | "about" | "steam" | "xbox" | "onboarding" | "style" | "style-adv";
 const MAIN: Screen[] = ["home", "library", "downloads", "settings"];
 type Overlay = null | "install" | "osk" | "add" | "confirm" | "more";
 type Filter = "all" | "installed" | "missing" | "fav";
@@ -27,13 +27,15 @@ const S = {
   games: [] as Game[],
   connectors: [] as ConnectorStatus[],
   steamWeb: null as SteamWebStatus | null,
+  xbox: null as XboxStatus | null,
+  xboxCode: null as null | { userCode: string; url: string; svg: string; interval: number },
   profiles: [] as InputProfile[],
   pad: "none" as PadKind,
   screen: "home" as Screen,
   history: [] as Hist[],
   gameId: "",
   filter: "all" as Filter,
-  store: "" as "" | "steam" | "shortcut",
+  store: "",
   sort: "recent" as Sort,
   favs: [] as string[],
   overlay: null as Overlay,
@@ -72,6 +74,15 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const theme = (): Theme => THEMES[S.themeIdx];
 const glyph = () => GLYPHS[S.pad === "playstation" ? "playstation" : "xbox"];
 const steamConnected = () => !!(S.steamWeb?.hasKey || S.steamWeb?.loggedIn);
+const xboxConnected = () => !!S.xbox?.loggedIn;
+const OS_NAMES: Record<string, string> = { windows: "Windows", linux: "Linux", macos: "macOS" };
+const supported = (id: string) => S.connectors.find((c) => c.id === id)?.supported !== false;
+/** "Funciona em: Windows, Linux e macOS" a partir do que o conector declara. */
+const platLine = (id: string) => {
+  const p = (S.connectors.find((c) => c.id === id)?.platforms ?? []).map((o) => OS_NAMES[o] ?? o);
+  if (!p.length) return "";
+  return `Funciona em: ${p.length > 1 ? `${p.slice(0, -1).join(", ")} e ${p[p.length - 1]}` : p[0]}`;
+};
 const profileName = (id: string) => S.profiles.find((p) => p.id === id)?.name ?? id;
 const game = (id: string) => S.games.find((g) => g.id === id) ?? null;
 const nInstalls = () => Object.keys(S.installs).length;
@@ -116,8 +127,9 @@ export function toast(msg: string) {
 
 async function refresh() {
   try {
-    const [snap, web] = await Promise.all([S.api.refresh(), S.api.steamWebStatus().catch(() => null)]);
+    const [snap, web, xb] = await Promise.all([S.api.refresh(), S.api.steamWebStatus().catch(() => null), S.api.xboxStatus().catch(() => null)]);
     S.steamWeb = web;
+    S.xbox = xb;
     S.games = snap.games;
     S.connectors = snap.connectors;
     render();
@@ -217,7 +229,7 @@ function homeHtml(): string {
   const installed = S.games.filter((x) => x.installed && !rec.includes(x)).slice(0, 20);
   let body = "";
   if (!S.games.length) {
-    body = empty("Sua biblioteca está vazia", "Conecte a Steam ou adicione um atalho para começar.",
+    body = empty("Sua biblioteca está vazia", "Conecte a Steam ou o Xbox, ou adicione um atalho para começar.",
       btn("Conectar lojas", g.a, { primary: true, k: "e:accounts", act: "go", extra: 'data-to="accounts" data-push="1"', first: true }) +
       btn("Adicionar atalho", null, { k: "e:add", act: "add-open" }));
   } else {
@@ -245,22 +257,22 @@ function libraryHtml(): string {
   const count = (f: (x: Game) => boolean) => S.games.filter((x) => (!S.store || x.connector === S.store) && f(x)).length;
   const chip = (label: string, on: boolean, k: string, act: string, v: string, n?: number) =>
     `<button class="f chip${on ? " on" : ""}" data-k="${k}" data-do="${act}" data-v="${v}">${label}${n != null ? `<small>${n}</small>` : ""}</button>`;
-  const hasSteam = S.games.some((x) => x.connector === "steam");
-  const hasShort = S.games.some((x) => x.connector === "shortcut");
   const filters = `<div class="chips">${chip("Todos", S.filter === "all", "f:all", "filter", "all", count(() => true))}${chip("Instalados", S.filter === "installed", "f:installed", "filter", "installed", count((x) => x.installed))}${chip("Não instalados", S.filter === "missing", "f:missing", "filter", "missing", count((x) => !x.installed))}${chip("Favoritos", S.filter === "fav", "f:fav", "filter", "fav", count((x) => S.favs.includes(x.id)))}
     <span class="grow"></span><button class="f sortbtn" data-k="sort" data-do="sort"><kbd class="round">${g.x}</kbd>Ordenar: <b>${SORTS.find((s) => s[0] === S.sort)![1]}</b></button></div>`;
-  const stores = hasSteam && hasShort ? `<div class="chips"><span class="lbl">Loja</span>${chip("Todas", !S.store, "s:all", "store", "")}${chip("Steam", S.store === "steam", "s:steam", "store", "steam")}${chip("Atalhos", S.store === "shortcut", "s:shortcut", "store", "shortcut")}</div>` : "";
+  const present = (["steam", "xbox", "shortcut"] as const).filter((c) => S.games.some((x) => x.connector === c));
+  const storeNames: Record<string, string> = { steam: "Steam", xbox: "Xbox", shortcut: "Atalhos" };
+  const stores = present.length > 1 ? `<div class="chips"><span class="lbl">Loja</span>${chip("Todas", !S.store, "s:all", "store", "")}${present.map((c) => chip(storeNames[c], S.store === c, `s:${c}`, "store", c)).join("")}</div>` : "";
   const grid = list.length
     ? `<div class="grid">${list.map((x, i) => gcard(x, `lib:${x.id}`, i === 0)).join("")}</div>`
     : empty(S.games.length ? "Nada com esses filtros" : "Sua biblioteca está vazia",
-        S.games.length ? "Troque o filtro ou a loja para ver outros jogos." : "Conecte a Steam ou adicione um atalho.",
+        S.games.length ? "Troque o filtro ou a loja para ver outros jogos." : "Conecte a Steam ou o Xbox, ou adicione um atalho.",
         S.games.length ? btn("Limpar filtros", null, { k: "e:clear", act: "clear-filters", first: true }) : btn("Conectar lojas", g.a, { primary: true, k: "e:acc", act: "go", extra: 'data-to="accounts" data-push="1"', first: true }));
   return `${header("library")}<div class="screen"><div class="filters">${filters}${stores}</div>${grid}</div>${hints([["a", "Abrir"], ["y", "Favoritar"], ["x", "Ordenar"], ["lbrb", "Trocar destino"]])}`;
 }
 
 function installLabel(id: string): string {
   const i = S.installs[id];
-  return i.pct == null ? i.msg || "Aguardando a Steam iniciar o download…" : `Baixando… ${i.pct}%${i.msg && i.msg !== "Baixando…" ? ` · ${i.msg}` : ""}`;
+  return i.pct == null ? i.msg || "Aguardando o download começar…" : `Baixando… ${i.pct}%${i.msg && i.msg !== "Baixando…" ? ` · ${i.msg}` : ""}`;
 }
 
 function gameHtml(): string {
@@ -278,10 +290,10 @@ function gameHtml(): string {
   const kv = (k: string, v: string) => `<div><small>${k}</small><b>${esc(v)}</b></div>`;
   return `<div class="banner" style="--h:${hue(g.id)}"><span class="fallback">${esc(initials(g.title))}</span>${img(art, "art")}<i class="fade"></i>
       ${crumb("Biblioteca", g.title)}
-      <div class="ttl"><h1>${esc(g.title)}</h1><div class="tags"><span>${esc(g.sourceLabel)}</span><span>${ins ? "Instalando" : g.installed ? "Instalado" : "Não instalado"}</span>${fav ? "<span>★ Favorito</span>" : ""}</div></div></div>
+      <div class="ttl"><h1>${esc(g.title)}</h1><div class="tags"><span>${esc(g.sourceLabel)}</span>${g.subscription ? `<span>${esc(g.subscription)}</span>` : ""}<span>${ins ? "Instalando" : g.installed ? "Instalado" : "Não instalado"}</span>${fav ? "<span>★ Favorito</span>" : ""}</div></div></div>
     <div class="screen game"><div class="cols">
       <div class="left"><div class="actions">${primary}${btn(fav ? "Desfavoritar" : "Favoritar", gl.y, { k: "g:fav", act: "fav", extra: `data-gid="${esc(g.id)}"` })}${btn("Mais…", gl.x, { k: "g:more", act: "more-open" })}</div>
-        <p class="note">${ins ? esc(installLabel(g.id)) : g.installed ? "Pronto para jogar." : g.connector === "steam" ? "Este jogo está na sua conta Steam, mas não está instalado neste PC." : ""}</p></div>
+        <p class="note">${ins ? esc(installLabel(g.id)) : g.installed ? "Pronto para jogar." : g.connector === "steam" ? "Este jogo está na sua conta Steam, mas não está instalado neste PC." : g.connector === "xbox" ? (g.subscription ? "Este jogo está no catálogo do Game Pass. A instalação é feita pelo app Xbox." : "Este jogo está na sua conta Xbox, mas não está instalado neste PC. A instalação é feita pelo app Xbox.") : ""}</p></div>
       <div class="right"><div class="kv">${kv("Tempo jogado", hours(g.playtimeMinutes)?.replace(" jogadas", "") ?? "Sem registro")}${kv("Último acesso", ago(g.lastPlayed) ?? "Nunca")}${kv("Tamanho", gb(g.sizeBytes) ?? "Desconhecido")}${kv("Origem", g.sourceLabel)}</div>
         <button class="f row-item" data-k="g:prof" data-do="cycle-profile" data-gid="${esc(g.id)}"><span><small>Controle neste jogo</small><b>${esc(profileName(prof))}</b></span><em>Trocar</em></button></div>
     </div></div>${hints([["a", g.installed ? "Jogar" : "Instalar"], ["y", "Favoritar"], ["x", "Mais opções"], ["b", "Voltar"]])}`;
@@ -309,7 +321,8 @@ function tile(title: string, text: string, icon: string, to: string, first = fal
 }
 
 function settingsHtml(): string {
-  const acc = S.steamWeb?.loggedIn ? `Steam: ${S.steamWeb.accountName ?? "conectada"}` : S.steamWeb?.hasKey ? "Steam: chave de API" : "Nenhuma loja conectada";
+  const accs = [S.steamWeb?.loggedIn ? `Steam: ${S.steamWeb.accountName ?? "conectada"}` : S.steamWeb?.hasKey ? "Steam: chave de API" : "", xboxConnected() ? `Xbox: ${S.xbox?.gamertag ?? "conectada"}` : ""].filter(Boolean);
+  const acc = accs.length ? accs.join(" · ") : "Nenhuma loja conectada";
   const n = S.games.filter((g) => g.connector === "shortcut").length;
   return `${header("settings")}<div class="screen"><h2 class="sec">Ajustes</h2><p class="lead">Tudo que é do app fica aqui. O que é de um jogo fica na página dele.</p>
     <div class="tiles">${tile("Contas e lojas", `${acc} · ${n} ${n === 1 ? "atalho" : "atalhos"}`, "☁", "accounts", true)}${tile("Controles", S.pad === "none" ? "Nenhum controle conectado" : "Perfis e teste de botões", "◎", "controls")}${tile("Aparência", `Tema ${theme().name}`, "◐", "appearance")}${tile("Instalação", S.installLib ? `Pasta padrão: ${S.installLib}` : "Pasta padrão e SteamCMD", "↓", "install-settings")}${tile("Sobre", "Versão 0.1 · licença GPLv3", "i", "about")}</div></div>${hints([["a", "Abrir"], ["lbrb", "Trocar destino"]])}`;
@@ -320,15 +333,21 @@ function accountsHtml(): string {
   const w = S.steamWeb;
   const nS = S.games.filter((x) => x.connector === "steam").length;
   const nA = S.games.filter((x) => x.connector === "shortcut").length;
+  const nX = S.games.filter((x) => x.connector === "xbox").length;
   const conn = steamConnected();
   const row = (name: string, state: string, ok: boolean, lines: string[], actions: string, soon = false) =>
     `<div class="conn${soon ? " soon" : ""}"><span class="mark">${name[0]}</span><span class="info"><b>${name}<em class="${ok ? "ok" : ""}">${state}</em></b>${lines.map((l) => `<small>${esc(l)}</small>`).join("")}</span><span class="acts">${actions}</span></div>`;
   return `<div class="screen top-pad">${crumb("Ajustes", "Contas e lojas")}<h2 class="sec">Contas e lojas</h2><p class="lead">De onde vêm os jogos da sua biblioteca.</p>
     <div class="stack">
-    ${row("Steam", conn ? "Conectada" : "Não conectada", conn, conn ? [`${w?.loggedIn ? `Conta ${w.accountName ?? ""} · ` : ""}${nS} jogos na biblioteca`, w?.message ?? ""].filter(Boolean) : [`${nS} jogos instalados lidos deste PC`, "Conecte a conta para ver também os não instalados."],
+    ${row("Steam", conn ? "Conectada" : "Não conectada", conn, conn ? [`${w?.loggedIn ? `Conta ${w.accountName ?? ""} · ` : ""}${nS} jogos na biblioteca`, w?.message ?? "", platLine("steam")].filter(Boolean) : [`${nS} jogos instalados lidos deste PC`, "Conecte a conta para ver também os não instalados.", platLine("steam")],
       conn ? btn("Sincronizar", g.a, { primary: true, k: "a:sync", act: "sync", first: true }) + btn("Gerenciar", null, { k: "a:steam", act: "go", extra: 'data-to="steam" data-push="1"' })
         : btn("Conectar", g.a, { primary: true, k: "a:steam", act: "go", extra: 'data-to="steam" data-push="1"', first: true }))}
-    ${row("Atalhos manuais", `${nA} ${nA === 1 ? "atalho" : "atalhos"}`, true, ["Emuladores e jogos fora de lojas"], btn("Adicionar", null, { k: "a:add", act: "add-open" }))}
+    ${supported("xbox")
+      ? row("Xbox e Game Pass", xboxConnected() ? "Conectada" : "Não conectada", xboxConnected(), xboxConnected() ? [`${S.xbox?.gamertag ? `Conta ${S.xbox.gamertag} · ` : ""}${nX} jogos (instalados, da conta e do Game Pass)`, S.xbox?.message ?? "", platLine("xbox")].filter(Boolean) : [`${nX} jogos instalados lidos deste PC`, "Conecte a conta para ver a biblioteca e o catálogo do Game Pass.", platLine("xbox")],
+        xboxConnected() ? btn("Sincronizar", g.a, { primary: true, k: "a:xsync", act: "sync" }) + btn("Gerenciar", null, { k: "a:xbox", act: "go", extra: 'data-to="xbox" data-push="1"' })
+          : btn("Conectar", g.a, { primary: true, k: "a:xbox", act: "go", extra: 'data-to="xbox" data-push="1"' }))
+      : row("Xbox e Game Pass", "Indisponível neste sistema", false, [platLine("xbox"), "Por enquanto o Xbox só funciona no Windows."], "", true)}
+    ${row("Atalhos manuais", `${nA} ${nA === 1 ? "atalho" : "atalhos"}`, true, ["Emuladores e jogos fora de lojas", platLine("shortcut")].filter(Boolean), btn("Adicionar", null, { k: "a:add", act: "add-open" }))}
     ${row("Epic Games", "Em breve", false, ["Previsto depois do primeiro lançamento"], "", true)}
     ${row("GOG", "Em breve", false, ["Previsto depois do primeiro lançamento"], "", true)}
     </div></div>${hints([["a", "Escolher"], ["b", "Voltar"]])}`;
@@ -417,6 +436,36 @@ function aboutHtml(): string {
     <div class="actions">${btn("Atualizar biblioteca", null, { k: "ab:refresh", act: "sync", first: true })}${btn("Rever a primeira execução", null, { k: "ab:ob", act: "onboarding" })}</div></div>${hints([["a", "Escolher"], ["b", "Voltar"]])}`;
 }
 
+function xboxHtml(): string {
+  const g = glyph();
+  const x = S.xbox;
+  const step = (n: number, t: string, on: boolean) => `<span class="stp${on ? " on" : ""}"><i>${n}</i>${t}</span>`;
+  let main = "";
+  let steps = "";
+  if (!supported("xbox")) {
+    main = `<div class="panel"><h2>Xbox indisponível neste sistema</h2><p class="lead">${esc(platLine("xbox"))}. O Hub usa o app Xbox e o Windows para abrir e instalar os jogos, então por enquanto o Xbox e o Game Pass ficam só no Windows.</p>
+      <div class="actions">${btn("Voltar", g.b, { k: "x:back", act: "back", first: true })}</div></div>`;
+  } else if (S.xboxCode) {
+    const c = S.xboxCode;
+    steps = `<div class="steps-bar">${step(1, "Método", false)}<hr>${step(2, "Digitar o código", true)}<hr>${step(3, "Pronto", false)}</div>`;
+    main = `<div class="qr-row"><div class="qr-box" id="qr-box">${c.svg}</div><div><h2>Entre com a conta Microsoft</h2>
+      <ol class="steps"><li>No celular ou PC, abra <b>${esc(c.url.replace(/^https?:\/\//, ""))}</b> (ou leia o QR code).</li><li>Digite o código <b class="code">${esc(c.userCode)}</b>.</li><li>Entre com a conta do Xbox e confirme.</li></ol>
+      <p class="wait"><i></i><span>Aguardando a confirmação…</span></p>
+      <div class="actions">${btn("Cancelar", g.b, { k: "x:cancel", act: "xbox-cancel", first: true })}</div></div></div>`;
+  } else if (x?.loggedIn) {
+    main = `<div class="panel"><h2>Conta Xbox conectada</h2>
+      <p class="lead">${x.gamertag ? `Gamertag <b>${esc(x.gamertag)}</b>. ` : ""}O Hub guarda o login só neste PC. ${x.owned} jogos na conta e ${x.catalog} no catálogo do Game Pass de PC.${x.message ? ` ⚠ ${esc(x.message)}` : ""}</p>
+      <p class="lead">Para instalar, o Hub abre a página do jogo no app Xbox e acompanha o progresso. A Microsoft não oferece uma API de instalação para outros apps.</p>
+      <div class="actions">${btn("Sincronizar agora", g.a, { primary: true, k: "x:sync", act: "sync", first: true })}${btn("Sair da conta", null, { k: "x:out", act: "xbox-logout", danger: true })}</div></div>`;
+  } else {
+    steps = `<div class="steps-bar">${step(1, "Método", true)}<hr>${step(2, "Digitar o código", false)}<hr>${step(3, "Pronto", false)}</div>`;
+    main = `<h2>Conectar o Xbox</h2><div class="choices">
+      <button class="f choice" data-k="x:code" data-do="xbox-start" data-first><i>▦</i><b>Código na TV <em>Recomendado</em></b><small>Digite um código em microsoft.com/link, no celular. Sem digitar senha aqui.</small></button></div>
+      <p class="lead">Mostra os jogos instalados, a biblioteca da conta, horas jogadas e o catálogo do Game Pass de PC.</p>`;
+  }
+  return `<div class="screen top-pad">${crumb("Contas e lojas", "Conectar Xbox")}${steps}${main}</div>${hints(S.xboxCode ? [["b", "Cancelar"]] : [["a", "Escolher"], ["b", "Voltar"]])}`;
+}
+
 function onboardingHtml(): string {
   const g = glyph();
   const dots = `<div class="dots">${[0, 1, 2, 3].map((i) => `<i class="${i === S.obStep ? "on" : ""}"></i>`).join("")}</div>`;
@@ -425,6 +474,7 @@ function onboardingHtml(): string {
   if (S.obStep === 0) body = `<h1>Bem-vindo ao OmniGaming Hub</h1><p class="lead big">Todos os seus jogos num lugar só, feito para jogar do sofá com o controle.</p>${nav("Começar")}`;
   else if (S.obStep === 1) body = `<h1>De onde vêm seus jogos?</h1><p class="lead big">Conecte o que você tem agora. Dá para mudar depois em Ajustes.</p>
     <div class="choices"><button class="f choice" data-k="ob:steam" data-do="go" data-to="steam" data-push="1" data-first><i>☁</i><b>Steam</b><small>${steamConnected() ? "Já conectada." : "Entre com o QR code e veja a biblioteca inteira."}</small></button>
+    ${supported("xbox") ? `<button class="f choice" data-k="ob:xbox" data-do="go" data-to="xbox" data-push="1"><i>◈</i><b>Xbox e Game Pass</b><small>${xboxConnected() ? "Já conectada." : "Entre com um código e veja o catálogo do Game Pass."}</small></button>` : ""}
     <button class="f choice" data-k="ob:add" data-do="add-open"><i>＋</i><b>Atalhos</b><small>Emuladores e jogos fora de lojas.</small></button></div>${nav("Continuar", false)}`;
   else if (S.obStep === 2) body = `<h1>Seu controle</h1><p class="lead big">${S.pad === "none" ? "Nenhum controle detectado. Conecte por USB ou Bluetooth, ou use o teclado: setas, Enter e Esc." : `Controle detectado. Use o direcional para mover, ${g.a} para confirmar e ${g.b} para voltar.`}</p>${nav("Continuar")}`;
   else body = `<h1>Escolha o visual</h1><p class="lead big">Cada tema muda o layout, não só as cores.</p>${themeCards()}${nav("Concluir", false)}`;
@@ -440,6 +490,7 @@ function screenHtml(): string {
     case "settings": return settingsHtml();
     case "accounts": return accountsHtml();
     case "steam": return steamHtml();
+    case "xbox": return xboxHtml();
     case "controls": return controlsHtml();
     case "appearance": return appearanceHtml();
     case "install-settings": return installSettingsHtml();
@@ -727,6 +778,7 @@ function pushHist() {
 function go(screen: Screen, o: { push?: boolean; game?: string } = {}) {
   if (isStyle(S.screen) && !isStyle(screen)) discardDraft();
   if (S.screen === "steam" && screen !== "steam") qrStop();
+  if (S.screen === "xbox" && screen !== "xbox") xboxStop();
   if (o.push) pushHist(); else if (MAIN.includes(screen)) S.history = [];
   if (o.game !== undefined) S.gameId = o.game;
   S.screen = screen;
@@ -742,6 +794,7 @@ function back() {
   const h = S.history.pop();
   if (h) {
     if (S.screen === "steam") qrStop();
+    if (S.screen === "xbox") xboxStop();
     S.screen = h.screen; S.fk = h.fk; S.gameId = h.game;
     render();
     const sc = $(".screen"); if (sc) sc.scrollTop = h.top;
@@ -796,7 +849,7 @@ async function beginInstall(g: Game) {
 }
 
 async function startInstall(g: Game, library?: string, password?: string) {
-  toast(library ? `Instalando ${g.title} em ${library}…` : `Pedindo a instalação de ${g.title} à Steam…`);
+  toast(library ? `Instalando ${g.title} em ${library}…` : g.connector === "xbox" ? `Abrindo ${g.title} no app Xbox. Confirme a instalação lá.` : `Pedindo a instalação de ${g.title} à Steam…`);
   try {
     await S.api.install(g.id, library, password);
     if (library && library !== S.installLib) { S.installLib = library; saveSettings(); }
@@ -835,9 +888,9 @@ async function pollInstalls() {
       document.querySelectorAll<HTMLElement>(`.card[data-gid="${CSS.escape(id)}"] .prog i`).forEach((e) => (e.style.width = `${cur.pct ?? 0}%`));
       document.querySelectorAll<HTMLElement>(`.card[data-gid="${CSS.escape(id)}"] .st`).forEach((e) => (e.textContent = cur.pct == null ? "…" : `${cur.pct}%`));
       const note = document.querySelector<HTMLElement>(".game .note"); if (note && S.screen === "game" && S.gameId === id) note.textContent = installLabel(id);
-    } else if (Date.now() - S.installs[id].since > 300_000) {
+    } else if (Date.now() - S.installs[id].since > (gm?.connector === "xbox" ? 900_000 : 300_000)) {
       delete S.installs[id]; finished = true;
-      toast(`A Steam não começou a instalar ${title}. Confirme a janela dela, se ela abriu.`);
+      toast(gm?.connector === "xbox" ? `O app Xbox não começou a instalar ${title}. Confirme a instalação na janela dele.` : `A Steam não começou a instalar ${title}. Confirme a janela dela, se ela abriu.`);
     }
   }
   if (finished) await refresh();
@@ -879,7 +932,7 @@ async function doAction(what: string, el: HTMLElement) {
     case "install": if (gm) void beginInstall(gm); break;
     case "fav": if (gm) toggleFav(gm); break;
     case "filter": S.filter = el.dataset.v as Filter; S.fk = `f:${S.filter}`; render(); break;
-    case "store": S.store = el.dataset.v as "" | "steam" | "shortcut"; S.fk = `s:${S.store || "all"}`; render(); break;
+    case "store": S.store = el.dataset.v ?? ""; S.fk = `s:${S.store || "all"}`; render(); break;
     case "sort": cycleSort(); break;
     case "clear-filters": S.filter = "all"; S.store = ""; render(); break;
     case "show-missing": S.filter = "missing"; go("library"); break;
@@ -943,6 +996,9 @@ async function doAction(what: string, el: HTMLElement) {
     case "osk-cancel": openOverlay("install"); S.overlayFk = "in:pw"; renderOverlay(); break;
     // Steam
     case "qr-start": await qrStart(); break;
+    case "xbox-start": await xboxStart(); break;
+    case "xbox-cancel": xboxStop(); render(); break;
+    case "xbox-logout": confirmDo({ title: "Sair da conta Xbox?", text: "Os jogos da conta e o catálogo do Game Pass deixam de aparecer. Os instalados continuam.", ok: "Sair da conta", danger: true, run: async () => { await S.api.xboxLogout(); toast("Você saiu da conta Xbox"); await refresh(); } }); break;
     case "qr-cancel": qrStop(); S.steamMode = "choose"; render(); break;
     case "steam-key": qrStop(); S.steamMode = "key"; render(); break;
     case "steam-choose": S.steamMode = "choose"; render(); break;
@@ -1014,6 +1070,45 @@ async function qrPoll() {
 function qrStop() {
   clearTimeout(qrTimer);
   if (S.qr) { S.qr = null; void S.api.steamQrCancel(); }
+}
+
+// ---------- Xbox: código de dispositivo ----------
+
+let xboxTimer = 0;
+async function xboxStart() {
+  try {
+    const r = await S.api.xboxLoginStart();
+    S.xboxCode = { userCode: r.userCode, url: r.url, svg: r.svg, interval: r.intervalMs };
+    S.fk = "";
+    render();
+    xboxTimer = window.setTimeout(xboxPoll, S.xboxCode.interval);
+  } catch (e) { toast(String(e)); }
+}
+
+async function xboxPoll() {
+  if (!S.xboxCode || S.screen !== "xbox") return;
+  try {
+    const r = await S.api.xboxLoginPoll();
+    if (!S.xboxCode) return;
+    if (r.state === "done") {
+      S.xboxCode = null;
+      toast("Conta conectada. Buscando sua biblioteca…");
+      await refresh();
+      toast(S.xbox?.message ? `Xbox: ${S.xbox.message}` : `${S.xbox?.owned ?? 0} jogos na conta, ${S.xbox?.catalog ?? 0} no Game Pass`);
+      if (S.history.length) back(); else go("accounts");
+      return;
+    }
+    xboxTimer = window.setTimeout(xboxPoll, S.xboxCode.interval);
+  } catch (e) {
+    S.xboxCode = null;
+    render();
+    toast(String(e));
+  }
+}
+
+function xboxStop() {
+  clearTimeout(xboxTimer);
+  if (S.xboxCode) { S.xboxCode = null; void S.api.xboxLoginCancel(); }
 }
 
 async function saveSteam() {

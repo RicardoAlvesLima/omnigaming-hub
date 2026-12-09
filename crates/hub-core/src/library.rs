@@ -5,9 +5,10 @@ use std::sync::{Arc, RwLock};
 
 use serde::Serialize;
 
-use crate::connector::Connector;
+use crate::connector::{Connector, Os};
 use crate::connectors::shortcuts::ShortcutsConnector;
 use crate::connectors::steam::SteamConnector;
+use crate::connectors::xbox::XboxConnector;
 use crate::model::Game;
 
 /// Situação de cada conector na última leitura, para a interface mostrar.
@@ -17,6 +18,10 @@ pub struct ConnectorStatus {
     pub id: String,
     pub label: String,
     pub ok: bool,
+    /// O conector funciona neste sistema. Se não, não é lido e a interface avisa.
+    pub supported: bool,
+    /// Sistemas em que o conector funciona.
+    pub platforms: Vec<Os>,
     pub games: usize,
     pub message: Option<String>,
 }
@@ -39,25 +44,43 @@ impl Library {
         Self { connectors, cache: RwLock::new(vec![]) }
     }
 
-    /// Conectores da v1: Steam detectada no sistema e atalhos em `config_dir`.
-    pub fn with_defaults(config_dir: impl Into<PathBuf>) -> (Self, Arc<SteamConnector>, Arc<ShortcutsConnector>) {
+    /// Conectores da v1: Steam detectada no sistema, Xbox/Game Pass e atalhos em `config_dir`.
+    pub fn with_defaults(
+        config_dir: impl Into<PathBuf>,
+    ) -> (Self, Arc<SteamConnector>, Arc<XboxConnector>, Arc<ShortcutsConnector>) {
         let config_dir = config_dir.into();
         let steam = Arc::new(SteamConnector::detect_with_web(&config_dir));
         let shortcuts = Arc::new(ShortcutsConnector::new(config_dir.join("shortcuts.json")));
-        let lib = Self::new(vec![steam.clone(), shortcuts.clone()]);
-        (lib, steam, shortcuts)
+        let xbox = Arc::new(XboxConnector::new(&config_dir));
+        let lib = Self::new(vec![steam.clone(), xbox.clone(), shortcuts.clone()]);
+        (lib, steam, xbox, shortcuts)
     }
 
     pub fn refresh(&self) -> Snapshot {
         let mut games = Vec::new();
         let mut status = Vec::new();
         for c in &self.connectors {
+            let platforms = c.platforms().to_vec();
+            if !platforms.contains(&Os::current()) {
+                status.push(ConnectorStatus {
+                    id: c.id().into(),
+                    label: c.label().into(),
+                    ok: true,
+                    supported: false,
+                    platforms,
+                    games: 0,
+                    message: None,
+                });
+                continue;
+            }
             match c.scan() {
                 Ok(found) => {
                     status.push(ConnectorStatus {
                         id: c.id().into(),
                         label: c.label().into(),
                         ok: true,
+                        supported: true,
+                        platforms,
                         games: found.len(),
                         message: c.notice(),
                     });
@@ -67,6 +90,8 @@ impl Library {
                     id: c.id().into(),
                     label: c.label().into(),
                     ok: false,
+                    supported: true,
+                    platforms,
                     games: 0,
                     message: Some(e.to_string()),
                 }),
@@ -106,11 +131,31 @@ mod tests {
                         size_bytes: None,
                         last_played: None,
                         playtime_minutes: None,
+                        subscription: None,
                         art: Art::default(),
                         launch: LaunchSpec::Uri { uri: "steam://x".into() },
                     })
                     .collect()),
             }
+        }
+    }
+
+    struct WindowsOnly;
+    impl Connector for WindowsOnly {
+        fn id(&self) -> &'static str { "w" }
+        fn label(&self) -> &'static str { "W" }
+        fn platforms(&self) -> &'static [Os] { &[Os::Windows] }
+        fn scan(&self) -> Result<Vec<Game>, ConnectorError> { panic!("não deve ser lido fora do Windows") }
+    }
+
+    #[test]
+    fn connector_for_another_os_is_skipped_and_reported() {
+        let lib = Library::new(vec![Arc::new(WindowsOnly)]);
+        if !cfg!(windows) {
+            let st = lib.refresh().connectors.remove(0);
+            assert!(!st.supported);
+            assert_eq!(st.platforms, vec![Os::Windows]);
+            assert!(st.ok && st.message.is_none());
         }
     }
 

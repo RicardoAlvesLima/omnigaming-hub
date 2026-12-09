@@ -148,6 +148,7 @@ impl Connector for ShortcutsConnector {
                 size_bytes: None,
                 last_played: s.last_played,
                 playtime_minutes: None,
+                subscription: None,
                 art: s.art,
                 launch: LaunchSpec::Exe { path: s.exe, args: s.args, working_dir: s.working_dir },
             })

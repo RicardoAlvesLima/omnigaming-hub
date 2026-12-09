@@ -14,6 +14,29 @@ pub enum ConnectorError {
     Json(#[from] serde_json::Error),
 }
 
+/// Sistema operacional em que um conector funciona.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Os {
+    Windows,
+    Linux,
+    Macos,
+}
+
+impl Os {
+    pub const ALL: &'static [Os] = &[Os::Windows, Os::Linux, Os::Macos];
+
+    pub fn current() -> Os {
+        if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::Macos
+        } else {
+            Os::Linux
+        }
+    }
+}
+
 /// Cada loja ou fonte de jogos implementa esta interface.
 ///
 /// Para adicionar uma integração nova (Epic, GOG, Xbox...), crie um módulo em
@@ -23,6 +46,10 @@ pub trait Connector: Send + Sync {
     fn id(&self) -> &'static str;
     /// Nome para a interface.
     fn label(&self) -> &'static str;
+    /// Sistemas em que o conector funciona. Em outros, a biblioteca nem é lida e a interface avisa.
+    fn platforms(&self) -> &'static [Os] {
+        Os::ALL
+    }
     /// Lê a biblioteca. Deve ser rápido e não precisa de rede.
     fn scan(&self) -> Result<Vec<Game>, ConnectorError>;
     /// Aviso para a interface depois do `scan` (ex.: "sem internet, usando cache").

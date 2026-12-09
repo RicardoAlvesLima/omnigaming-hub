@@ -10,6 +10,8 @@ use hub_core::connectors::shortcuts::{NewShortcut, Shortcut, ShortcutsConnector}
 use hub_core::connectors::steam::SteamConnector;
 use hub_core::connectors::steamcmd::{CmdState, SteamCmd};
 use hub_core::connectors::steam_web::{QrPoll, QrStart, WebStatus};
+use hub_core::connectors::xbox::XboxConnector;
+use hub_core::connectors::xbox_web::{DevicePollOut, DeviceStart, XboxStatus};
 use hub_core::library::Snapshot;
 use hub_core::{launch, Library};
 use hub_input::service::{InputService, Status as InputStatus};
@@ -19,6 +21,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 struct Hub {
     library: Arc<Library>,
     steam: Arc<SteamConnector>,
+    xbox: Arc<XboxConnector>,
     cmd: SteamCmd,
     shortcuts: Arc<ShortcutsConnector>,
     config_dir: PathBuf,
@@ -74,6 +77,33 @@ fn steam_web_configure(hub: State<'_, Hub>, api_key: Option<String>, steam_id: O
 }
 
 #[tauri::command]
+fn xbox_status(hub: State<'_, Hub>) -> XboxStatus {
+    hub.xbox.web().status()
+}
+
+#[tauri::command]
+async fn xbox_login_start(hub: State<'_, Hub>) -> Result<DeviceStart, String> {
+    let xbox = hub.xbox.clone();
+    tauri::async_runtime::spawn_blocking(move || xbox.web().device_start()).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn xbox_login_poll(hub: State<'_, Hub>) -> Result<DevicePollOut, String> {
+    let xbox = hub.xbox.clone();
+    tauri::async_runtime::spawn_blocking(move || xbox.web().device_poll()).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn xbox_login_cancel(hub: State<'_, Hub>) {
+    hub.xbox.web().device_cancel();
+}
+
+#[tauri::command]
+fn xbox_logout(hub: State<'_, Hub>) {
+    hub.xbox.web().logout();
+}
+
+#[tauri::command]
 async fn game_launch(hub: State<'_, Hub>, id: String) -> Result<(), String> {
     let game = hub.library.find(&id).ok_or_else(|| format!("jogo não encontrado: {id}"))?;
     launch::launch(&game.launch).map_err(|e| e.to_string())?;
@@ -109,7 +139,12 @@ fn game_install(
     library: Option<String>,
     password: Option<String>,
 ) -> Result<(), String> {
-    let appid = id.strip_prefix("steam:").ok_or("só jogos da Steam")?;
+    if id.starts_with("xbox:") {
+        // A instalação é feita pelo app Xbox/Loja: o Hub abre a página do jogo.
+        let game = hub.library.find(&id).ok_or_else(|| format!("jogo não encontrado: {id}"))?;
+        return launch::launch(&game.launch).map_err(|e| e.to_string());
+    }
+    let appid = id.strip_prefix("steam:").ok_or("só jogos da Steam ou do Xbox")?;
     if let Some(lib) = library {
         let lib = std::path::PathBuf::from(lib);
         if !hub.steam.libraries().contains(&lib) {
@@ -140,6 +175,11 @@ struct InstallInfo {
 
 #[tauri::command]
 fn game_install_progress(hub: State<'_, Hub>, id: String) -> Option<InstallInfo> {
+    if let Some(pfn) = id.strip_prefix("xbox:") {
+        let game = hub.library.find(&id)?;
+        let progress = hub.xbox.install_progress(pfn, &game.title, game.size_bytes.unwrap_or(0));
+        return Some(InstallInfo { progress, message: None, error: None });
+    }
     let appid = id.strip_prefix("steam:")?;
     let progress = hub.steam.install_progress(appid);
     let (message, error) = match hub.cmd.status(appid) {
@@ -226,7 +266,7 @@ pub fn run() {
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             std::fs::create_dir_all(&config_dir)?;
-            let (library, steam, shortcuts) = Library::with_defaults(&config_dir);
+            let (library, steam, xbox, shortcuts) = Library::with_defaults(&config_dir);
 
             // Só as pastas de arte da Steam ficam visíveis para a interface.
             let scope = app.asset_protocol_scope();
@@ -238,7 +278,7 @@ pub fn run() {
                 let h = handle.clone();
                 let _ = handle.run_on_main_thread(move || bring_to_front(&h));
             });
-            app.manage(Hub { library: Arc::new(library), cmd: SteamCmd::new(&config_dir), steam, shortcuts, config_dir, input });
+            app.manage(Hub { library: Arc::new(library), cmd: SteamCmd::new(&config_dir), steam, xbox, shortcuts, config_dir, input });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -261,7 +301,12 @@ pub fn run() {
             steam_qr_start,
             steam_qr_poll,
             steam_qr_cancel,
-            steam_logout
+            steam_logout,
+            xbox_status,
+            xbox_login_start,
+            xbox_login_poll,
+            xbox_login_cancel,
+            xbox_logout
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o OmniGaming Hub");
