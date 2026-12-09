@@ -5,6 +5,7 @@ import type { Game, NewShortcut, Snapshot } from "./types";
 import { mockApi } from "./mock";
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
+export const isWindows = /Windows/i.test(navigator.userAgent);
 
 export interface Api {
   refresh(): Promise<Snapshot>;
@@ -28,7 +29,9 @@ async function tauriApi(): Promise<Api> {
     loadSettings: () => invoke("settings_load"),
     saveSettings: (settings) => invoke("settings_save", { settings }),
     pickExe: async () => {
-      const r = await open({ multiple: false, directory: false, filters: [{ name: "Programas", extensions: ["exe", "bat", "lnk", "url"] }] });
+      // No Linux executáveis normalmente não têm extensão, então não filtramos.
+      const filters = isWindows ? [{ name: "Programas", extensions: ["exe", "bat", "lnk", "url"] }] : [];
+      const r = await open({ multiple: false, directory: false, filters });
       return typeof r === "string" ? r : null;
     },
     imageUrl: (p) => (/^https?:/.test(p) ? p : convertFileSrc(p)),

@@ -3,7 +3,7 @@
 // Tela principal (base: Vitrine). Tudo que aparece vem do tema ativo:
 // blocos, abas, prateleiras, formato dos cartões e animações.
 
-import { api, shortcutLocalId, type Api } from "./api";
+import { api, isWindows, shortcutLocalId, type Api } from "./api";
 import { setBackground, setBackgroundArt } from "./background";
 import { GLYPHS, startInput, type Action, type PadKind } from "./input";
 import { applyTokens, THEMES, type Source, type Theme } from "./theme";
@@ -98,7 +98,7 @@ function hue(id: string) {
 
 function img(url: string | null | undefined, cls: string): string {
   if (!url) return "";
-  return `<img class="${cls}" src="${esc(S.api.imageUrl(url))}" alt="" loading="lazy" onerror="this.remove()">`;
+  return `<img class="${cls}" src="${esc(S.api.imageUrl(url))}" alt="" loading="lazy">`;
 }
 
 // ---------- render ----------
@@ -148,7 +148,7 @@ const BLOCKS: Record<string, () => string> = {
       <span><kbd class="round">${g.y}</kbd>Detalhes</span>
       ${theme().tabs.length > 1 ? `<span><kbd>${g.lb} ${g.rb}</kbd>Trocar aba</span>` : ""}
       <span><kbd>${g.menu}</kbd>Temas</span>
-      <span class="dim">${S.games.length} jogos · ${S.connectors.filter((c) => c.ok).map((c) => c.label).join(", ")}</span>
+      <span class="dim">${S.games.length} ${S.games.length === 1 ? "jogo" : "jogos"} · ${S.connectors.filter((c) => c.ok).map((c) => c.label).join(", ")}</span>
     </footer>`;
   },
 };
@@ -263,7 +263,7 @@ function renderOverlay() {
     o.innerHTML = `<form class="dialog narrow" role="dialog" aria-label="Adicionar atalho" id="add-form">
       <h2>Adicionar atalho</h2>
       <label>Nome<input class="nav" name="title" required autocomplete="off" placeholder="Ex.: Age of Empires II"></label>
-      <label>Executável<span class="pick"><input class="nav" name="exe" required placeholder="C:\\Jogos\\...\\jogo.exe"><button type="button" class="btn nav" data-do="browse">Procurar…</button></span></label>
+      <label>Executável<span class="pick"><input class="nav" name="exe" required placeholder="${isWindows ? "C:\\Jogos\\...\\jogo.exe" : "/home/voce/Jogos/.../jogo"}"><button type="button" class="btn nav" data-do="browse">Procurar…</button></span></label>
       <label>Argumentos (opcional)<input class="nav" name="args" autocomplete="off" placeholder="-windowed"></label>
       <label>Capa vertical (URL ou arquivo, opcional)<input class="nav" name="portrait" autocomplete="off"></label>
       <div class="row-actions"><button type="submit" class="btn primary nav">Salvar</button><button type="button" class="btn nav" data-do="close">Cancelar</button></div>
@@ -463,6 +463,9 @@ function tickClock() {
 }
 
 export async function start() {
+  // Imagem que não carrega some e deixa aparecer o cartão de fallback.
+  // (Listener global porque a CSP bloqueia onerror inline.)
+  document.addEventListener("error", (e) => { if (e.target instanceof HTMLImageElement && !e.target.classList.contains("blur")) e.target.remove(); }, true);
   S.api = await api;
   const saved = await S.api.loadSettings().catch(() => ({}) as Record<string, unknown>);
   const ti = THEMES.findIndex((t) => t.id === saved.theme);

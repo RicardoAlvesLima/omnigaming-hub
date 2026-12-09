@@ -218,17 +218,28 @@ fn find_steam_root() -> Option<PathBuf> {
         .find(|p| p.is_dir())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn find_steam_root() -> Option<PathBuf> {
-    // Por enquanto o alvo é Windows; isto só ajuda quem desenvolve em Linux/Mac.
     let home = PathBuf::from(std::env::var_os("HOME")?);
-    [
-        home.join(".local/share/Steam"),
-        home.join(".steam/steam"),
-        home.join("Library/Application Support/Steam"),
+    linux_candidates(&home).into_iter().find(|p| p.join("steamapps").is_dir())
+}
+
+/// Lugares onde a Steam fica no Linux, do mais comum ao menos comum.
+#[cfg(any(target_os = "linux", test))]
+fn linux_candidates(home: &Path) -> Vec<PathBuf> {
+    vec![
+        home.join(".local/share/Steam"),                                 // pacote nativo
+        home.join(".steam/steam"),                                       // link simbólico clássico
+        home.join(".steam/debian-installation"),                         // Debian/Ubuntu
+        home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"), // Flatpak
+        home.join("snap/steam/common/.local/share/Steam"),               // Snap
     ]
-    .into_iter()
-    .find(|p| p.is_dir())
+}
+
+#[cfg(target_os = "macos")]
+fn find_steam_root() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    Some(home.join("Library/Application Support/Steam")).filter(|p| p.is_dir())
 }
 
 #[cfg(test)]
@@ -287,6 +298,13 @@ mod tests {
         assert_eq!(hades.launch, LaunchSpec::Uri { uri: "steam://rungameid/1145360".into() });
 
         assert_eq!(balatro.last_played, Some(1700000000));
+    }
+
+    #[test]
+    fn linux_candidates_include_flatpak_and_snap() {
+        let c = linux_candidates(Path::new("/home/r"));
+        assert!(c.iter().any(|p| p.ends_with("com.valvesoftware.Steam/.local/share/Steam")));
+        assert!(c.iter().any(|p| p.starts_with("/home/r/snap")));
     }
 
     #[test]

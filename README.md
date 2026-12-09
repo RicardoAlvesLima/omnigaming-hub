@@ -3,7 +3,7 @@
 Launcher de PC feito para a TV e para o controle: junta seus jogos num só lugar
 e deixa você navegar e jogar sem tocar no teclado. Software livre, licença GPLv3.
 
-> Estado: **protótipo para Windows**. Linux e Mac vêm depois.
+> Estado: **protótipo para Windows e Linux**. Mac vem depois.
 
 ## O que já funciona
 
@@ -51,8 +51,28 @@ npm run tauri dev      # abre o app em modo de desenvolvimento
 npm run tauri build    # gera o instalador em target\release\bundle
 ```
 
-Cada push na `main` também gera o instalador pelo GitHub Actions (aba *Actions*,
-artefato `omnigaming-hub-windows`).
+Cada push na `main` também gera os instaladores pelo GitHub Actions (aba *Actions*):
+artefato `omnigaming-hub-windows` (.exe e .msi) e `omnigaming-hub-linux` (.deb, .rpm e AppImage).
+
+## Rodar no Linux
+
+Instale o pacote do artefato `omnigaming-hub-linux`:
+
+```bash
+sudo apt install ./omnigaming-hub_*.deb        # Debian, Ubuntu, Mint, Pop!_OS
+sudo dnf install ./omnigaming-hub-*.rpm        # Fedora, Nobara
+chmod +x OmniGaming*.AppImage && ./OmniGaming*.AppImage   # qualquer distro
+```
+
+A Steam é encontrada nas instalações nativa, Debian, Flatpak e Snap.
+
+Para compilar no Linux (Ubuntu/Debian):
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+npm install
+npm run tauri dev
+```
 
 Para mexer só na interface sem Rust: `npm run dev` e abra `http://localhost:1420`
 no navegador. Ela usa jogos de demonstração.

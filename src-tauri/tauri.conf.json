@@ -29,8 +29,14 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": "all",
+    "linux": {
+      "deb": { "depends": [] },
+      "appimage": { "bundleMediaFramework": false }
+    },
     "license": "GPL-3.0-or-later",
+    "category": "Game",
+    "shortDescription": "Launcher de jogos com navegação por controle",
     "licenseFile": "../LICENSE",
     "icon": [
       "icons/32x32.png",
