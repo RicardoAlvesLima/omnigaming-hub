@@ -29,6 +29,8 @@ export interface ConnectorStatus {
   id: string;
   label: string;
   ok: boolean;
+  supported: boolean;
+  platforms: ("windows" | "linux" | "macos")[];
   games: number;
   message?: string | null;
 }

@@ -351,6 +351,9 @@ impl XboxWeb {
     }
 
     pub fn device_start(&self) -> Result<DeviceStart, String> {
+        if !cfg!(windows) {
+            return Err("O Xbox só funciona no Windows por enquanto.".into());
+        }
         let c = xbox_auth::begin_device(self.client_id())?;
         let url = xbox_auth::link_with_code(&c);
         let out = DeviceStart {

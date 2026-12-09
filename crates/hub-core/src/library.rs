@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 
 use serde::Serialize;
 
-use crate::connector::Connector;
+use crate::connector::{Connector, Os};
 use crate::connectors::shortcuts::ShortcutsConnector;
 use crate::connectors::steam::SteamConnector;
 use crate::connectors::xbox::XboxConnector;
@@ -18,6 +18,10 @@ pub struct ConnectorStatus {
     pub id: String,
     pub label: String,
     pub ok: bool,
+    /// O conector funciona neste sistema. Se não, não é lido e a interface avisa.
+    pub supported: bool,
+    /// Sistemas em que o conector funciona.
+    pub platforms: Vec<Os>,
     pub games: usize,
     pub message: Option<String>,
 }
@@ -56,12 +60,27 @@ impl Library {
         let mut games = Vec::new();
         let mut status = Vec::new();
         for c in &self.connectors {
+            let platforms = c.platforms().to_vec();
+            if !platforms.contains(&Os::current()) {
+                status.push(ConnectorStatus {
+                    id: c.id().into(),
+                    label: c.label().into(),
+                    ok: true,
+                    supported: false,
+                    platforms,
+                    games: 0,
+                    message: None,
+                });
+                continue;
+            }
             match c.scan() {
                 Ok(found) => {
                     status.push(ConnectorStatus {
                         id: c.id().into(),
                         label: c.label().into(),
                         ok: true,
+                        supported: true,
+                        platforms,
                         games: found.len(),
                         message: c.notice(),
                     });
@@ -71,6 +90,8 @@ impl Library {
                     id: c.id().into(),
                     label: c.label().into(),
                     ok: false,
+                    supported: true,
+                    platforms,
                     games: 0,
                     message: Some(e.to_string()),
                 }),
@@ -116,6 +137,25 @@ mod tests {
                     })
                     .collect()),
             }
+        }
+    }
+
+    struct WindowsOnly;
+    impl Connector for WindowsOnly {
+        fn id(&self) -> &'static str { "w" }
+        fn label(&self) -> &'static str { "W" }
+        fn platforms(&self) -> &'static [Os] { &[Os::Windows] }
+        fn scan(&self) -> Result<Vec<Game>, ConnectorError> { panic!("não deve ser lido fora do Windows") }
+    }
+
+    #[test]
+    fn connector_for_another_os_is_skipped_and_reported() {
+        let lib = Library::new(vec![Arc::new(WindowsOnly)]);
+        if !cfg!(windows) {
+            let st = lib.refresh().connectors.remove(0);
+            assert!(!st.supported);
+            assert_eq!(st.platforms, vec![Os::Windows]);
+            assert!(st.ok && st.message.is_none());
         }
     }
 

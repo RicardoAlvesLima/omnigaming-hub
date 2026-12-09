@@ -68,9 +68,9 @@ export const mockApi: Api = {
     return {
       games: [...games].sort((a, b) => a.title.localeCompare(b.title)),
       connectors: [
-        { id: "steam", label: "Steam", ok: true, games: games.filter((g) => g.connector === "steam").length },
-        { id: "xbox", label: "Xbox", ok: true, games: games.filter((g) => g.connector === "xbox").length },
-        { id: "shortcut", label: "Atalho", ok: true, games: games.filter((g) => g.connector === "shortcut").length },
+        { id: "steam", label: "Steam", ok: true, supported: true, platforms: ["windows", "linux", "macos"], games: games.filter((g) => g.connector === "steam").length },
+        { id: "xbox", label: "Xbox", ok: true, supported: !location.search.includes("os=linux"), platforms: ["windows"], games: games.filter((g) => g.connector === "xbox").length },
+        { id: "shortcut", label: "Atalho", ok: true, supported: true, platforms: ["windows", "linux", "macos"], games: games.filter((g) => g.connector === "shortcut").length },
       ],
     };
   },

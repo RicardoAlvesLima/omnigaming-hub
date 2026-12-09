@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::connector::{Connector, ConnectorError};
+use crate::connector::{Connector, ConnectorError, Os};
 use crate::model::{Art, Game, LaunchSpec};
 
 use super::steam::InstallProgress;
@@ -72,9 +72,14 @@ impl Connector for XboxConnector {
         "Xbox"
     }
 
+    /// Só Windows por enquanto: o app Xbox e o `shell:AppsFolder` são do Windows.
+    fn platforms(&self) -> &'static [Os] {
+        &[Os::Windows]
+    }
+
     fn scan(&self) -> Result<Vec<Game>, ConnectorError> {
         if !self.enabled() {
-            return Ok(vec![]); // por enquanto só Windows; no Linux entra com o Xodus
+            return Ok(vec![]);
         }
         let packages = installed::scan(&self.roots());
         let owned = self.web.library().unwrap_or_default();

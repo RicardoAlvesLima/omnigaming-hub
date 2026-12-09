@@ -75,6 +75,14 @@ const theme = (): Theme => THEMES[S.themeIdx];
 const glyph = () => GLYPHS[S.pad === "playstation" ? "playstation" : "xbox"];
 const steamConnected = () => !!(S.steamWeb?.hasKey || S.steamWeb?.loggedIn);
 const xboxConnected = () => !!S.xbox?.loggedIn;
+const OS_NAMES: Record<string, string> = { windows: "Windows", linux: "Linux", macos: "macOS" };
+const supported = (id: string) => S.connectors.find((c) => c.id === id)?.supported !== false;
+/** "Funciona em: Windows, Linux e macOS" a partir do que o conector declara. */
+const platLine = (id: string) => {
+  const p = (S.connectors.find((c) => c.id === id)?.platforms ?? []).map((o) => OS_NAMES[o] ?? o);
+  if (!p.length) return "";
+  return `Funciona em: ${p.length > 1 ? `${p.slice(0, -1).join(", ")} e ${p[p.length - 1]}` : p[0]}`;
+};
 const profileName = (id: string) => S.profiles.find((p) => p.id === id)?.name ?? id;
 const game = (id: string) => S.games.find((g) => g.id === id) ?? null;
 const nInstalls = () => Object.keys(S.installs).length;
@@ -331,13 +339,15 @@ function accountsHtml(): string {
     `<div class="conn${soon ? " soon" : ""}"><span class="mark">${name[0]}</span><span class="info"><b>${name}<em class="${ok ? "ok" : ""}">${state}</em></b>${lines.map((l) => `<small>${esc(l)}</small>`).join("")}</span><span class="acts">${actions}</span></div>`;
   return `<div class="screen top-pad">${crumb("Ajustes", "Contas e lojas")}<h2 class="sec">Contas e lojas</h2><p class="lead">De onde vêm os jogos da sua biblioteca.</p>
     <div class="stack">
-    ${row("Steam", conn ? "Conectada" : "Não conectada", conn, conn ? [`${w?.loggedIn ? `Conta ${w.accountName ?? ""} · ` : ""}${nS} jogos na biblioteca`, w?.message ?? ""].filter(Boolean) : [`${nS} jogos instalados lidos deste PC`, "Conecte a conta para ver também os não instalados."],
+    ${row("Steam", conn ? "Conectada" : "Não conectada", conn, conn ? [`${w?.loggedIn ? `Conta ${w.accountName ?? ""} · ` : ""}${nS} jogos na biblioteca`, w?.message ?? "", platLine("steam")].filter(Boolean) : [`${nS} jogos instalados lidos deste PC`, "Conecte a conta para ver também os não instalados.", platLine("steam")],
       conn ? btn("Sincronizar", g.a, { primary: true, k: "a:sync", act: "sync", first: true }) + btn("Gerenciar", null, { k: "a:steam", act: "go", extra: 'data-to="steam" data-push="1"' })
         : btn("Conectar", g.a, { primary: true, k: "a:steam", act: "go", extra: 'data-to="steam" data-push="1"', first: true }))}
-    ${row("Xbox e Game Pass", xboxConnected() ? "Conectada" : "Não conectada", xboxConnected(), xboxConnected() ? [`${S.xbox?.gamertag ? `Conta ${S.xbox.gamertag} · ` : ""}${nX} jogos (instalados, da conta e do Game Pass)`, S.xbox?.message ?? ""].filter(Boolean) : [`${nX} jogos instalados lidos deste PC`, "Conecte a conta para ver a biblioteca e o catálogo do Game Pass."],
-      xboxConnected() ? btn("Sincronizar", g.a, { primary: true, k: "a:xsync", act: "sync" }) + btn("Gerenciar", null, { k: "a:xbox", act: "go", extra: 'data-to="xbox" data-push="1"' })
-        : btn("Conectar", g.a, { primary: true, k: "a:xbox", act: "go", extra: 'data-to="xbox" data-push="1"' }))}
-    ${row("Atalhos manuais", `${nA} ${nA === 1 ? "atalho" : "atalhos"}`, true, ["Emuladores e jogos fora de lojas"], btn("Adicionar", null, { k: "a:add", act: "add-open" }))}
+    ${supported("xbox")
+      ? row("Xbox e Game Pass", xboxConnected() ? "Conectada" : "Não conectada", xboxConnected(), xboxConnected() ? [`${S.xbox?.gamertag ? `Conta ${S.xbox.gamertag} · ` : ""}${nX} jogos (instalados, da conta e do Game Pass)`, S.xbox?.message ?? "", platLine("xbox")].filter(Boolean) : [`${nX} jogos instalados lidos deste PC`, "Conecte a conta para ver a biblioteca e o catálogo do Game Pass.", platLine("xbox")],
+        xboxConnected() ? btn("Sincronizar", g.a, { primary: true, k: "a:xsync", act: "sync" }) + btn("Gerenciar", null, { k: "a:xbox", act: "go", extra: 'data-to="xbox" data-push="1"' })
+          : btn("Conectar", g.a, { primary: true, k: "a:xbox", act: "go", extra: 'data-to="xbox" data-push="1"' }))
+      : row("Xbox e Game Pass", "Indisponível neste sistema", false, [platLine("xbox"), "Por enquanto o Xbox só funciona no Windows."], "", true)}
+    ${row("Atalhos manuais", `${nA} ${nA === 1 ? "atalho" : "atalhos"}`, true, ["Emuladores e jogos fora de lojas", platLine("shortcut")].filter(Boolean), btn("Adicionar", null, { k: "a:add", act: "add-open" }))}
     ${row("Epic Games", "Em breve", false, ["Previsto depois do primeiro lançamento"], "", true)}
     ${row("GOG", "Em breve", false, ["Previsto depois do primeiro lançamento"], "", true)}
     </div></div>${hints([["a", "Escolher"], ["b", "Voltar"]])}`;
@@ -432,7 +442,10 @@ function xboxHtml(): string {
   const step = (n: number, t: string, on: boolean) => `<span class="stp${on ? " on" : ""}"><i>${n}</i>${t}</span>`;
   let main = "";
   let steps = "";
-  if (S.xboxCode) {
+  if (!supported("xbox")) {
+    main = `<div class="panel"><h2>Xbox indisponível neste sistema</h2><p class="lead">${esc(platLine("xbox"))}. O Hub usa o app Xbox e o Windows para abrir e instalar os jogos, então por enquanto o Xbox e o Game Pass ficam só no Windows.</p>
+      <div class="actions">${btn("Voltar", g.b, { k: "x:back", act: "back", first: true })}</div></div>`;
+  } else if (S.xboxCode) {
     const c = S.xboxCode;
     steps = `<div class="steps-bar">${step(1, "Método", false)}<hr>${step(2, "Digitar o código", true)}<hr>${step(3, "Pronto", false)}</div>`;
     main = `<div class="qr-row"><div class="qr-box" id="qr-box">${c.svg}</div><div><h2>Entre com a conta Microsoft</h2>
@@ -461,7 +474,7 @@ function onboardingHtml(): string {
   if (S.obStep === 0) body = `<h1>Bem-vindo ao OmniGaming Hub</h1><p class="lead big">Todos os seus jogos num lugar só, feito para jogar do sofá com o controle.</p>${nav("Começar")}`;
   else if (S.obStep === 1) body = `<h1>De onde vêm seus jogos?</h1><p class="lead big">Conecte o que você tem agora. Dá para mudar depois em Ajustes.</p>
     <div class="choices"><button class="f choice" data-k="ob:steam" data-do="go" data-to="steam" data-push="1" data-first><i>☁</i><b>Steam</b><small>${steamConnected() ? "Já conectada." : "Entre com o QR code e veja a biblioteca inteira."}</small></button>
-    <button class="f choice" data-k="ob:xbox" data-do="go" data-to="xbox" data-push="1"><i>◈</i><b>Xbox e Game Pass</b><small>${xboxConnected() ? "Já conectada." : "Entre com um código e veja o catálogo do Game Pass."}</small></button>
+    ${supported("xbox") ? `<button class="f choice" data-k="ob:xbox" data-do="go" data-to="xbox" data-push="1"><i>◈</i><b>Xbox e Game Pass</b><small>${xboxConnected() ? "Já conectada." : "Entre com um código e veja o catálogo do Game Pass."}</small></button>` : ""}
     <button class="f choice" data-k="ob:add" data-do="add-open"><i>＋</i><b>Atalhos</b><small>Emuladores e jogos fora de lojas.</small></button></div>${nav("Continuar", false)}`;
   else if (S.obStep === 2) body = `<h1>Seu controle</h1><p class="lead big">${S.pad === "none" ? "Nenhum controle detectado. Conecte por USB ou Bluetooth, ou use o teclado: setas, Enter e Esc." : `Controle detectado. Use o direcional para mover, ${g.a} para confirmar e ${g.b} para voltar.`}</p>${nav("Continuar")}`;
   else body = `<h1>Escolha o visual</h1><p class="lead big">Cada tema muda o layout, não só as cores.</p>${themeCards()}${nav("Concluir", false)}`;
