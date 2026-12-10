@@ -209,6 +209,13 @@ function gcard(g: Game, k: string, first = false): string {
   </button>`;
 }
 
+/** Capa com o nome embaixo (Biblioteca): o nome nunca fica sobre a arte nem é cortado. */
+function lcard(g: Game, k: string, first = false): string {
+  return `<button class="f lc${g.installed ? "" : " ghost"}" data-k="${esc(k)}" data-do="card" data-gid="${esc(g.id)}"${first ? " data-first" : ""} aria-label="${esc(g.title)}">
+    <span class="box card" style="--h:${hue(g.id)}"><span class="fallback">${esc(initials(g.title))}</span>${img(g.art.portrait, "art")}${badge(g)}${S.favs.includes(g.id) ? `<span class="fav">★</span>` : ""}</span>
+    <span class="cap">${esc(g.title)}</span></button>`;
+}
+
 function shelf(title: string, list: Game[], key: string, first = false): string {
   if (!list.length) return "";
   return `<section class="shelf"><h2>${esc(title)}</h2><div class="track">${list.map((g, i) => gcard(g, `${key}:${g.id}`, first && i === 0)).join("")}</div></section>`;
@@ -273,7 +280,7 @@ function libraryHtml(): string {
   const storeNames: Record<string, string> = { steam: "Steam", xbox: "Xbox", shortcut: "Atalhos" };
   const stores = present.length > 1 ? `<div class="chips"><span class="lbl">Loja</span>${chip("Todas", !S.store, "s:all", "store", "")}${present.map((c) => chip(storeNames[c], S.store === c, `s:${c}`, "store", c)).join("")}</div>` : "";
   const grid = list.length
-    ? `<div class="grid">${list.map((x, i) => gcard(x, `lib:${x.id}`, i === 0)).join("")}</div>`
+    ? `<div class="grid">${list.map((x, i) => lcard(x, `lib:${x.id}`, i === 0)).join("")}</div>`
     : empty(S.games.length ? "Nada com esses filtros" : "Sua biblioteca está vazia",
         S.games.length ? "Troque o filtro ou a loja para ver outros jogos." : "Conecte a Steam ou o Xbox, ou adicione um atalho.",
         S.games.length ? btn("Limpar filtros", null, { k: "e:clear", act: "clear-filters", first: true }) : btn("Conectar lojas", g.a, { primary: true, k: "e:acc", act: "go", extra: 'data-to="accounts" data-push="1"', first: true }));
