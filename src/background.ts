@@ -27,6 +27,7 @@ let front = 0;
 export function setBackgroundArt(url: string | null): void {
   const imgs = el().querySelectorAll<HTMLImageElement>("img.blur");
   if (imgs.length !== 2 || !url) return;
+  el().dataset.art = "on";
   const cur = imgs[front];
   if (cur.dataset.src === url) return;
   const next = imgs[1 - front];
@@ -37,6 +38,7 @@ export function setBackgroundArt(url: string | null): void {
 
 /** Fora das telas de jogos o fundo fica neutro: tira a arte do último jogo em foco. */
 export function clearBackgroundArt(): void {
+  el().dataset.art = "off";
   el().querySelectorAll<HTMLImageElement>("img.blur").forEach((i) => { i.classList.remove("on"); delete i.dataset.src; });
 }
 

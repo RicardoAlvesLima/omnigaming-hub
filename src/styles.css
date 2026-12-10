@@ -455,3 +455,12 @@ body[data-focus="lift"] .card:focus { transform: scale(1.05); box-shadow: 0 0 0 
 .banner h1 { font-size: 84px; font-stretch: 122%; font-weight: 850; letter-spacing: -1px; }
 .tags span { background: rgba(255,255,255,.14); }
 .kv small, .row-item small { color: var(--dim); }
+
+/* Telas sem arte de jogo (Ajustes, Downloads...): fundo do Palco mais claro, com brilho do destaque */
+#bg[data-mode="art-blur"][data-art="off"] {
+  background:
+    radial-gradient(1200px 760px at 80% 0%, color-mix(in srgb, var(--acc) 20%, transparent), transparent 70%),
+    radial-gradient(1000px 760px at 0% 100%, color-mix(in srgb, #4f86f0 22%, transparent), transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--panel) 85%, var(--text) 15%) 0%, var(--panel) 55%, color-mix(in srgb, var(--panel) 70%, var(--bg)) 100%);
+}
+#bg[data-mode="art-blur"][data-art="off"]::after { display: none; }
