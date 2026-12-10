@@ -245,7 +245,7 @@ function homeHtml(): string {
   const g = glyph();
   const t = theme();
   const rec = recents();
-  const hero = rec[0] ?? S.games.find((x) => x.installed);
+  const hero = rec[0] ?? S.games.find((x) => x.installed) ?? S.games[0];
   const installing = Object.keys(S.installs).map(game).filter(Boolean) as Game[];
   const installed = S.games.filter((x) => x.installed && !rec.includes(x)).slice(0, 20);
   let body = "";
@@ -257,10 +257,10 @@ function homeHtml(): string {
     if (hero && t.layout.blocks.includes("hero")) {
       const art = t.layout.hero.art === "hero" ? hero.art.hero ?? hero.art.landscape : hero.art.landscape;
       body += `<section class="hero"><div class="info">
-        <span class="eyebrow">${rec.length ? "Continuar jogando" : "Instalado neste PC"}</span>
+        <span class="eyebrow" id="hero-eyebrow">${rec.length ? "Continuar jogando" : hero.installed ? "Instalado neste PC" : "Na sua conta"}</span>
         <h1 id="hero-title">${esc(hero.title)}</h1>
         <p class="meta" id="hero-meta">${esc(heroMeta(hero))}</p>
-        <div class="actions">${btn("Jogar", g.a, { primary: true, k: "hero:play", act: "play", extra: `data-gid="${esc(hero.id)}" id="hero-play"`, first: true })}${btn("Detalhes", g.y, { k: "hero:open", act: "open-game", extra: `data-gid="${esc(hero.id)}" id="hero-open"` })}</div>
+        <div class="actions">${btn(hero.installed ? "Jogar" : "Instalar", g.a, { primary: true, k: "hero:play", act: hero.installed ? "play" : "install", extra: `data-gid="${esc(hero.id)}" id="hero-play"`, first: true })}${btn("Detalhes", g.y, { k: "hero:open", act: "open-game", extra: `data-gid="${esc(hero.id)}" id="hero-open"` })}</div>
       </div>${t.animation.background === "art-blur" ? "" : `<div class="hero-art" style="--h:${hue(hero.id)}"><span class="fallback">${esc(initials(hero.title))}</span>${img(art, "art")}</div>`}</section>`;
     }
     const firstShelf = !(hero && t.layout.blocks.includes("hero"));
@@ -786,17 +786,17 @@ function focusEl(el: HTMLElement, smooth = true) {
   if (gm && !S.overlay) {
     const u = gm.art.hero ?? gm.art.landscape;
     if (u) setBackgroundArt(S.api.imageUrl(u));
-    if (S.screen === "home" && el.classList.contains("card") && installedOnly(gm)) updateHero(gm);
+    if (S.screen === "home" && el.classList.contains("card")) updateHero(gm);
   }
 }
 
-const installedOnly = (g: Game) => g.installed;
 /** No Início, o destaque acompanha o jogo em foco nas prateleiras. */
 function updateHero(g: Game) {
   const set = (id: string, f: (e: HTMLElement) => void) => { const e = document.getElementById(id); if (e) f(e); };
   set("hero-title", (e) => { e.textContent = g.title; });
   set("hero-meta", (e) => { e.textContent = heroMeta(g); });
-  set("hero-play", (e) => { e.dataset.gid = g.id; });
+  set("hero-eyebrow", (e) => { e.textContent = g.installed ? (g.lastPlayed ? "Continuar jogando" : "Instalado neste PC") : "Na sua conta"; });
+  set("hero-play", (e) => { e.dataset.gid = g.id; e.dataset.do = g.installed ? "play" : "install"; const k = e.querySelector("kbd"); e.replaceChildren(...(k ? [k] : []), document.createTextNode(g.installed ? "Jogar" : "Instalar")); });
   set("hero-open", (e) => { e.dataset.gid = g.id; });
 }
 
