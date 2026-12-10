@@ -4,7 +4,7 @@
 // página do jogo, folhas e janelas. A navegação é espacial: todo elemento
 // com a classe `f` recebe foco e o direcional escolhe o vizinho mais próximo.
 
-import { api, isWindows, shortcutLocalId, type Api } from "./api";
+import { api, inTauri, isWindows, shortcutLocalId, type Api } from "./api";
 import { clearBackgroundArt, setBackground, setBackgroundArt } from "./background";
 import { GLYPHS, startInput, type Action, type PadKind } from "./input";
 import { applyTokens, THEMES, type Theme } from "./theme";
@@ -479,7 +479,7 @@ function installSettingsHtml(): string {
 }
 
 function aboutHtml(): string {
-  return `<div class="screen top-pad">${crumb("Ajustes", "Sobre")}<h2 class="sec">OmniGaming Hub</h2><p class="lead">Versão 0.1 (protótipo) · software livre, licença GPLv3.</p>
+  return `<div class="screen top-pad">${crumb("Ajustes", "Sobre")}<h2 class="sec">OmniGaming Hub</h2><p class="lead">Versão 0.1 (protótipo) · software livre, licença GPLv3.</p><p class="dim">Código em execução: ${esc(__BUILD__)}</p>
     <div class="actions">${btn("Atualizar biblioteca", null, { k: "ab:refresh", act: "sync", first: true })}${btn("Rever a primeira execução", null, { k: "ab:ob", act: "onboarding" })}</div></div>${hints([["a", "Escolher"], ["b", "Voltar"]])}`;
 }
 
@@ -1235,6 +1235,7 @@ async function pollControls() {
     if (hadFocus) restoreFocus();
   }
   document.querySelectorAll<HTMLElement>("[data-profile]").forEach((b) => b.classList.toggle("on", b.dataset.profile === st.profile));
+  if (!inTauri) st = browserPad(st);
   lastSt = st;
   const sel = st.pads.find((p) => p.selected) ?? st.pads[0];
   const fam: "none" | PadFamily = !sel ? "none" : sel.family === "playstation" ? "playstation" : "xbox";
@@ -1258,6 +1259,16 @@ async function pollControls() {
 }
 
 // ---------- teste do controle ----------
+
+const STD_BUTTONS = ["a", "b", "x", "y", "lb", "rb", "lt", "rt", "back", "start", "ls", "rs", "up", "down", "left", "right", "guide", "pad"];
+/** No navegador não há serviço de entrada: o estado vem do controle de verdade (Gamepad API), nunca de simulação. */
+function browserPad(st: InputStatus): InputStatus {
+  const gp = navigator.getGamepads ? Array.from(navigator.getGamepads()).find((p) => p && p.connected) : null;
+  const dz = (v: number) => (Math.abs(v) < 0.12 ? 0 : v);
+  const pressed = gp ? STD_BUTTONS.filter((_, i) => gp.buttons[i]?.pressed && i !== 6 && i !== 7) : [];
+  const state = { lx: dz(gp?.axes[0] ?? 0), ly: dz(gp?.axes[1] ?? 0), rx: dz(gp?.axes[2] ?? 0), ry: dz(gp?.axes[3] ?? 0), lt: gp?.buttons[6]?.value ?? 0, rt: gp?.buttons[7]?.value ?? 0 };
+  return { ...st, pressed, state };
+}
 
 let lastSt: InputStatus | null = null;
 let lastFam: PadFamily = "xbox";
