@@ -369,7 +369,7 @@ function steamHtml(): string {
   } else if (w?.loggedIn || w?.hasKey) {
     main = `<div class="panel"><h2>${w.loggedIn ? "Conectada por QR code" : "Conectada por chave de API"}</h2>
       <p class="lead">${w.loggedIn ? `Conta <b>${esc(w.accountName ?? "")}</b>. O Hub guarda o login só neste PC.` : "A chave fica só neste PC."} ${w.owned} jogos na conta.${w.message ? ` ⚠ ${esc(w.message)}` : ""}</p>
-      ${S.syncNote ? `<p class="sync-note">${esc(S.syncNote)}</p>` : ""}<div class="actions">${S.history[S.history.length - 1]?.screen === "onboarding" ? btn("Continuar", g.a, { primary: true, k: "s:next", act: "back", first: true }) + btn("Sincronizar agora", null, { k: "s:sync", act: "sync" }) : btn("Sincronizar agora", g.a, { primary: true, k: "s:sync", act: "sync", first: true })}${w.loggedIn ? btn("Sair da conta", null, { k: "s:out", act: "steam-logout", danger: true }) : btn("Remover chave", null, { k: "s:out", act: "steam-disconnect", danger: true })}${w.hasKey ? "" : btn("Usar chave de API", null, { k: "s:key", act: "steam-key" })}</div></div>`;
+      ${S.syncNote ? `<p class="sync-note">${esc(S.syncNote)}</p>` : ""}<div class="actions">${S.history[S.history.length - 1]?.screen === "onboarding" ? btn("Continuar", g.a, { primary: true, k: "s:next", act: "ob-after-connect", first: true }) + btn("Sincronizar agora", null, { k: "s:sync", act: "sync" }) : btn("Sincronizar agora", g.a, { primary: true, k: "s:sync", act: "sync", first: true })}${w.loggedIn ? btn("Sair da conta", null, { k: "s:out", act: "steam-logout", danger: true }) : btn("Remover chave", null, { k: "s:out", act: "steam-disconnect", danger: true })}${w.hasKey ? "" : btn("Usar chave de API", null, { k: "s:key", act: "steam-key" })}</div></div>`;
   } else if (S.steamMode === "key") {
     steps = "";
     main = `<form class="panel" id="steam-form"><h2>Chave da Steam Web API</h2><ol class="steps"><li>Abra <b>steamcommunity.com/dev/apikey</b> e entre com a sua conta.</li><li>Em "Domain name" escreva qualquer coisa (ex.: <i>localhost</i>) e confirme.</li><li>Copie a chave e cole abaixo.</li></ol>
@@ -457,7 +457,7 @@ function xboxHtml(): string {
     main = `<div class="panel"><h2>Conta Xbox conectada</h2>
       <p class="lead">${x.gamertag ? `Gamertag <b>${esc(x.gamertag)}</b>. ` : ""}O Hub guarda o login só neste PC. ${x.owned} jogos na conta e ${x.catalog} no catálogo do Game Pass de PC.${x.message ? ` ⚠ ${esc(x.message)}` : ""}</p>
       <p class="lead">Para instalar, o Hub abre a página do jogo no app Xbox e acompanha o progresso. A Microsoft não oferece uma API de instalação para outros apps.</p>
-      ${S.syncNote ? `<p class="sync-note">${esc(S.syncNote)}</p>` : ""}<div class="actions">${S.history[S.history.length - 1]?.screen === "onboarding" ? btn("Continuar", g.a, { primary: true, k: "x:next", act: "back", first: true }) + btn("Sincronizar agora", null, { k: "x:sync", act: "sync" }) : btn("Sincronizar agora", g.a, { primary: true, k: "x:sync", act: "sync", first: true })}${btn("Sair da conta", null, { k: "x:out", act: "xbox-logout", danger: true })}</div></div>`;
+      ${S.syncNote ? `<p class="sync-note">${esc(S.syncNote)}</p>` : ""}<div class="actions">${S.history[S.history.length - 1]?.screen === "onboarding" ? btn("Continuar", g.a, { primary: true, k: "x:next", act: "ob-after-connect", first: true }) + btn("Sincronizar agora", null, { k: "x:sync", act: "sync" }) : btn("Sincronizar agora", g.a, { primary: true, k: "x:sync", act: "sync", first: true })}${btn("Sair da conta", null, { k: "x:out", act: "xbox-logout", danger: true })}</div></div>`;
   } else {
     steps = `<div class="steps-bar">${step(1, "Método", true)}<hr>${step(2, "Digitar o código", false)}<hr>${step(3, "Pronto", false)}</div>`;
     main = `<h2>Conectar o Xbox</h2><div class="choices">
@@ -939,6 +939,7 @@ async function doAction(what: string, el: HTMLElement) {
     case "sort": cycleSort(); break;
     case "clear-filters": S.filter = "all"; S.store = ""; render(); break;
     case "show-missing": S.filter = "missing"; go("library"); break;
+    case "ob-after-connect": S.obStep = 2; back(); break;
     case "sync": {
       toast("Atualizando a biblioteca…"); await refresh();
       const msg = S.screen === "xbox" ? S.xbox?.message : S.steamWeb?.message;
