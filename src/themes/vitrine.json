@@ -19,7 +19,7 @@
     "hero": { "height": 360, "art": "hero", "showDescription": true },
     "shelves": { "card": "landscape", "cardWidth": 300, "gap": 22, "labels": true }
   },
-  "animation": { "focus": "scale", "background": "drift", "speed": 160 },
+  "animation": { "focus": "scale", "background": "art-blur", "speed": 160 },
   "tabs": [
     { "name": "Início", "rows": [
       { "label": "Continuar jogando", "source": "recent", "limit": 12 },
