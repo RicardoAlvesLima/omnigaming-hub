@@ -20,7 +20,8 @@
         "minHeight": 576,
         "fullscreen": false,
         "decorations": true,
-        "backgroundColor": "#13233A"
+        "backgroundColor": "#13233A",
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required"
       }
     ],
     "security": {

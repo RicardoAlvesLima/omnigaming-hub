@@ -10,11 +10,12 @@ import { GLYPHS, startInput, type Action, type PadKind } from "./input";
 import { applyTokens, baseOf, newerBase, resolveBuiltin, THEMES, type Theme } from "./theme";
 import { cloneTheme, exportTheme, isTheme, q, QUESTIONS, STEPS, type Opt, type Question } from "./style";
 import { padSvg, updatePad, type PadFamily } from "./pad";
+import { applyMaster, loadSound, PACKS, PACK_ORDER, paramDef, play as sfx, resumeAudio, SND, SOUND_LIST, type SoundEv } from "./sound";
 import type { XboxStatus, ConnectorStatus, Game, InputProfile, InputStatus, LibInfo, SteamWebStatus } from "./types";
 
 type Screen =
   | "home" | "library" | "downloads" | "settings" | "game"
-  | "accounts" | "controls" | "appearance" | "install-settings" | "about" | "steam" | "xbox" | "onboarding" | "style" | "style-adv";
+  | "accounts" | "controls" | "appearance" | "sounds" | "install-settings" | "about" | "steam" | "xbox" | "onboarding" | "style" | "style-adv";
 const MAIN: Screen[] = ["home", "library", "downloads", "settings"];
 type Overlay = null | "install" | "osk" | "add" | "confirm" | "more";
 type Filter = "all" | "installed" | "missing" | "fav";
@@ -98,7 +99,7 @@ const nInstalls = () => Object.keys(S.installs).length;
 const saveSettings = () =>
   void S.api.saveSettings({
     theme: theme().id, accent: S.accentIdx, gameProfiles: S.gameProfiles, installLib: S.installLib,
-    askFolder: S.askFolder, favs: S.favs, onboarded: S.onboarded, motionOff: S.motionOff, padModel: S.padModel, designV: DESIGN_V,
+    askFolder: S.askFolder, favs: S.favs, onboarded: S.onboarded, motionOff: S.motionOff, padModel: S.padModel, designV: DESIGN_V, sound: { ...SND },
     customThemes: THEMES.filter((x) => x.id.startsWith("custom-")),
   });
 
@@ -128,6 +129,7 @@ const img = (url: string | null | undefined, cls: string) =>
 let toastTimer = 0;
 let migratedDesign = false;
 export function toast(msg: string) {
+  sfx("toast");
   const t = $("#toast");
   t.textContent = msg;
   t.classList.add("on");
@@ -347,7 +349,7 @@ function settingsHtml(): string {
   const acc = accs.length ? accs.join(" · ") : "Nenhuma loja conectada";
   const n = S.games.filter((g) => g.connector === "shortcut").length;
   return `${header("settings")}<div class="screen"><h2 class="sec">Ajustes</h2><p class="lead">Tudo que é do app fica aqui. O que é de um jogo fica na página dele.</p>
-    <div class="tiles">${tile("Contas e lojas", `${acc} · ${n} ${n === 1 ? "atalho" : "atalhos"}`, "☁", "accounts", true, `<span class="st-row">${chipOk(!!steamConnected(), "Steam")}${chipOk(!!xboxConnected(), "Xbox")}</span>`)}${tile("Controles", S.pad === "none" ? "Nenhum controle conectado" : `${modelLabel()} · perfis e teste de botões`, "◎", "controls", false, padSvg(padFamily(), "mini"))}${tile("Aparência", `Tema ${theme().name}`, "◐", "appearance")}${tile("Instalação", S.installLib ? `Pasta padrão: ${S.installLib}` : "Pasta padrão e SteamCMD", "↓", "install-settings")}${tile("Sobre", "Versão 0.1 · licença GPLv3", "i", "about")}</div></div>${hints([["a", "Abrir"], ["lbrb", "Trocar destino"]])}`;
+    <div class="tiles">${tile("Contas e lojas", `${acc} · ${n} ${n === 1 ? "atalho" : "atalhos"}`, "☁", "accounts", true, `<span class="st-row">${chipOk(!!steamConnected(), "Steam")}${chipOk(!!xboxConnected(), "Xbox")}</span>`)}${tile("Controles", S.pad === "none" ? "Nenhum controle conectado" : `${modelLabel()} · perfis e teste de botões`, "◎", "controls", false, padSvg(padFamily(), "mini"))}${tile("Aparência", `Tema ${theme().name}`, "◐", "appearance")}${tile("Sons", `${SND.on ? PACKS[SND.pack].n : "Desligados"} · estilo e ajustes`, "♪", "sounds")}${tile("Instalação", S.installLib ? `Pasta padrão: ${S.installLib}` : "Pasta padrão e SteamCMD", "↓", "install-settings")}${tile("Sobre", "Versão 0.1 · licença GPLv3", "i", "about")}</div></div>${hints([["a", "Abrir"], ["lbrb", "Trocar destino"]])}`;
 }
 
 function accountsHtml(): string {
@@ -471,6 +473,65 @@ function appearanceHtml(): string {
     <div class="stack narrow">${toggle("Reduzir movimento", S.motionOff, "mo", "toggle-motion", "Desliga animações de fundo e transições")}</div></div>${hints([["a", "Escolher"], ["b", "Voltar"]])}`;
 }
 
+// ---------- sons ----------
+
+const sndVal = (k: string) => (SND as unknown as Record<string, number>)[k];
+function sndSlider(k: string): string {
+  const d = paramDef(k)!;
+  const v = sndVal(k);
+  const pc = ((v - d.min) / (d.max - d.min)) * 100;
+  return `<div class="f sn-slider" tabindex="0" data-k="sn:${k}" data-do="snd-param" data-p="${k}" role="slider" aria-label="${esc(d.label)}" aria-valuemin="${d.min}" aria-valuemax="${d.max}" aria-valuenow="${v}"><div class="l"><span>${esc(d.label)}</span><span class="v">${esc(d.fmt(v))}</span></div><div class="tr"><i style="width:${pc}%"></i></div><small>${esc(d.hint)}</small></div>`;
+}
+function soundsHtml(): string {
+  const p = PACKS[SND.pack];
+  const cards = PACK_ORDER.map((id) => `<button class="f sn-card${id === SND.pack ? " sel" : ""}" data-k="sp:${id}" data-do="snd-pack" data-pack="${id}"${id === SND.pack ? " data-first" : ""} style="background:linear-gradient(135deg,${PACKS[id].c[0]},${PACKS[id].c[1]})"><span class="ck">Em uso</span><b>${esc(PACKS[id].n)}</b><small>${esc(PACKS[id].i)}</small></button>`).join("");
+  const chips = SOUND_LIST.map(([id, n]) => `<button class="f sn-chip" data-k="se:${id}" data-do="snd-play" data-ev="${id}">${esc(n)}</button>`).join("");
+  return `<div class="screen top-pad snd">${crumb("Ajustes", "Sons")}<h2 class="sec">Escolha o som do Hub</h2>
+    <div class="sn-shelf">${cards}</div>
+    <div class="sn-hero"><div><h3>${esc(p.n)} <span>· ${esc(p.i)}</span></h3><p>${esc(p.d)}</p>
+      <div class="sn-wave" id="sn-wave">${"<i></i>".repeat(26)}</div><div class="sn-chips">${chips}</div></div>
+      <div><div class="sn-grid">${["vol", "semi", "tail", "bright", "rise"].map(sndSlider).join("")}${toggle("Sons ligados", SND.on, "sn:on", "snd-toggle-on", "Liga ou desliga todos")}</div></div></div>
+    <h3 class="sn-sub">Volume por tipo de som</h3>
+    <div class="sn-grid3">${["gN", "gA", "gW"].map(sndSlider).join("")}${toggle("Prévia ao passar", SND.preview, "sn:prev", "snd-toggle-prev", "Toca o estilo ao focar nele")}</div></div>${hints([["a", "Escolher"], ["lr", "Ajustar"], ["b", "Voltar"]])}`;
+}
+function soundWave() {
+  const bars = Array.from(document.querySelectorAll<HTMLElement>("#sn-wave i"));
+  if (!bars.length) return;
+  let n = 0;
+  const h = window.setInterval(() => {
+    bars.forEach((b) => { b.style.height = n > 14 ? "" : `${6 + Math.random() * 40}px`; });
+    if (++n > 15) clearInterval(h);
+  }, 70);
+}
+let saveTimer = 0, sampleTimer = 0, lastLimit = 0;
+function setParam(k: string, raw: number) {
+  const d = paramDef(k);
+  if (!d) return;
+  const v = Math.max(d.min, Math.min(d.max, raw));
+  if (v === sndVal(k)) { if (performance.now() - lastLimit > 350) { lastLimit = performance.now(); sfx("blocked"); } return; }
+  (SND as unknown as Record<string, number>)[k] = v;
+  applyMaster();
+  const el = document.querySelector<HTMLElement>(`.sn-slider[data-p="${k}"]`);
+  if (el) {
+    el.setAttribute("aria-valuenow", String(v));
+    const val = el.querySelector(".v"); if (val) val.textContent = d.fmt(v);
+    const fill = el.querySelector<HTMLElement>(".tr i"); if (fill) fill.style.width = `${((v - d.min) / (d.max - d.min)) * 100}%`;
+  }
+  clearTimeout(saveTimer); saveTimer = window.setTimeout(saveSettings, 500);
+  clearTimeout(sampleTimer); sampleTimer = window.setTimeout(() => sampleParam(k), 90);
+}
+/** Toca um som de exemplo para a pessoa ouvir o efeito do controle que mexeu. */
+function sampleParam(k: string) {
+  if (k === "gW") sfx("toast");
+  else if (k === "gN") sfx("move");
+  else if (k === "rise") sfx("move", { pitch: Math.pow(2, (3 * SND.rise) / 100 / 12) });
+  else sfx("select");
+}
+function adjustSlider(el: HTMLElement, dir: 1 | -1) {
+  const d = paramDef(el.dataset.p ?? "");
+  if (d) setParam(d.key, sndVal(d.key) + dir * d.step);
+}
+
 function installSettingsHtml(): string {
   const libs = S.libs.length ? S.libs.map((l) => `<button class="f row-item" data-k="il:${esc(l.path)}" data-do="default-lib" data-p="${esc(l.path)}"><span><b>${esc(l.path)}</b><small>${gb(l.freeBytes) ? `${gb(l.freeBytes)} livres` : ""}</small></span><i class="radio${S.installLib === l.path ? " on" : ""}"></i></button>`).join("") : `<p class="dim">${steamConnected() ? "Nenhuma pasta de biblioteca da Steam encontrada." : "Instale a Steam e conecte a conta para escolher pastas."}</p>`;
   return `<div class="screen top-pad">${crumb("Ajustes", "Instalação")}<h2 class="sec">Pasta padrão</h2><p class="lead">Onde instalar os jogos da Steam por aqui.</p><div class="stack narrow">${libs}</div>
@@ -540,6 +601,7 @@ function screenHtml(): string {
     case "xbox": return xboxHtml();
     case "controls": return controlsHtml();
     case "appearance": return appearanceHtml();
+    case "sounds": return soundsHtml();
     case "install-settings": return installSettingsHtml();
     case "about": return aboutHtml();
     case "onboarding": return onboardingHtml();
@@ -764,8 +826,9 @@ function renderOverlay() {
   if (first) focusEl(first, false);
 }
 
-function openOverlay(o: Overlay) { S.overlay = o; S.overlayFk = ""; renderOverlay(); }
+function openOverlay(o: Overlay) { sfx("open"); S.overlay = o; S.overlayFk = ""; renderOverlay(); }
 function closeOverlay() {
+  sfx("close");
   S.overlay = null;
   S.overlayFk = "";
   renderOverlay();
@@ -825,7 +888,22 @@ function move(dir: "up" | "down" | "left" | "right") {
     const d = along + across * (vertical ? 2 : 6);
     if (d < bestD) { bestD = d; best = el; }
   }
-  if (best) focusEl(best);
+  if (best) { focusEl(best); soundStep(best); } else soundBlocked();
+}
+
+let lastStep = 0, stepRun = 0, lastBlocked = 0;
+/** Som de cada passo do foco. Passos seguidos sobem de tom; num estilo da tela de Sons, toca a prévia dele. */
+function soundStep(el: HTMLElement) {
+  const now = performance.now();
+  stepRun = now - lastStep < 900 ? Math.min(stepRun + 1, 8) : 0;
+  lastStep = now;
+  if (el.dataset.pack && SND.preview) sfx("move", { pack: el.dataset.pack });
+  else sfx("move", { pitch: Math.pow(2, (stepRun * SND.rise) / 100 / 12) });
+}
+function soundBlocked() {
+  const now = performance.now();
+  if (now - lastBlocked > 350) sfx("blocked");
+  lastBlocked = now;
 }
 
 // ---------- navegação entre telas ----------
@@ -850,6 +928,7 @@ function go(screen: Screen, o: { push?: boolean; game?: string } = {}) {
 }
 
 function back() {
+  if (S.history.length > 0 || (!MAIN.includes(S.screen) && S.screen !== "onboarding")) sfx("back");
   S.syncNote = "";
   const to = S.history[S.history.length - 1]?.screen;
   if (isStyle(S.screen) && (!to || !isStyle(to))) discardDraft();
@@ -939,6 +1018,7 @@ async function pollInstalls() {
     } else if (p?.installed) {
       delete S.installs[id]; finished = true;
       S.done.unshift({ id, title });
+      sfx("done");
       toast(`${title} instalado!`);
     } else if (p?.started || p?.message) {
       const cur = S.installs[id];
@@ -982,7 +1062,15 @@ function confirmDo(c: NonNullable<typeof S.confirm>) { S.confirm = c; openOverla
 async function doAction(what: string, el: HTMLElement) {
   const gid = el.dataset.gid ?? "";
   const gm = gid ? game(gid) : null;
+  if (!what.startsWith("snd-") && !what.startsWith("osk-") && what !== "back" && what !== "close") {
+    if (el.getAttribute?.("role") === "switch") sfx(el.getAttribute("aria-checked") === "true" ? "off" : "on"); else sfx("select");
+  }
   switch (what) {
+    case "snd-pack": { const id = el.dataset.pack ?? ""; if (!PACKS[id]) break; SND.pack = id; saveSettings(); sfx("select"); S.fk = `sp:${id}`; render(); soundWave(); break; }
+    case "snd-play": { sfx(el.dataset.ev as SoundEv); el.classList.add("hit"); setTimeout(() => el.classList.remove("hit"), 180); break; }
+    case "snd-toggle-on": { if (SND.on) { sfx("off"); SND.on = false; } else { SND.on = true; applyMaster(); sfx("on"); } applyMaster(); saveSettings(); render(); break; }
+    case "snd-toggle-prev": SND.preview = !SND.preview; saveSettings(); render(); break;
+    case "snd-param": break;
     case "go": go(el.dataset.to as Screen, { push: !!el.dataset.push }); break;
     case "back": back(); break;
     case "close": closeOverlay(); break;
@@ -1375,7 +1463,7 @@ window.addEventListener("keydown", (e) => {
 }, true);
 
 const focusedEl = () => document.activeElement as HTMLElement | null;
-const click = () => { const el = focusedEl(); if (el && (el.tagName === "BUTTON" || el.tagName === "SUMMARY" || el.tagName === "A")) el.click(); };
+const click = () => { const el = focusedEl(); if (el?.classList.contains("sn-slider")) { sampleParam(el.dataset.p ?? ""); return; } if (el && (el.tagName === "BUTTON" || el.tagName === "SUMMARY" || el.tagName === "A")) el.click(); };
 const fgame = () => { const id = focusedEl()?.dataset.gid; return id ? game(id) : null; };
 
 function onAction(a: Action) {
@@ -1395,6 +1483,10 @@ function onAction(a: Action) {
     return;
   }
   if (isStyle(S.screen) && styleAction(a)) return;
+  if ((a === "left" || a === "right") && S.screen === "sounds") {
+    const sl = focusedEl();
+    if (sl?.classList.contains("sn-slider")) { adjustSlider(sl, a === "right" ? 1 : -1); return; }
+  }
   switch (a) {
     case "up": case "down": case "left": case "right": move(a); return;
     case "a": click(); return;
@@ -1402,6 +1494,7 @@ function onAction(a: Action) {
     case "lb": case "rb": {
       if (!MAIN.includes(S.screen) && S.screen !== "game") return;
       const cur = S.screen === "game" ? 1 : MAIN.indexOf(S.screen);
+      sfx("tab");
       go(MAIN[(cur + (a === "rb" ? 1 : MAIN.length - 1)) % MAIN.length]);
       return;
     }
@@ -1421,7 +1514,15 @@ function onAction(a: Action) {
   }
 }
 
+for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, resumeAudio, { capture: true });
 document.addEventListener("click", (e) => {
+  const sl = (e.target as HTMLElement).closest<HTMLElement>(".sn-slider");
+  if (sl) {
+    const d = paramDef(sl.dataset.p ?? "");
+    const tr = sl.querySelector<HTMLElement>(".tr");
+    if (d && tr) { const r = tr.getBoundingClientRect(); const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); setParam(d.key, Math.round((d.min + f * (d.max - d.min)) / d.step) * d.step); }
+    return;
+  }
   const el = (e.target as HTMLElement).closest<HTMLElement>("[data-do]");
   if (el) void doAction(el.dataset.do!, el);
 });
@@ -1445,6 +1546,7 @@ export async function start() {
     migratedDesign = typeof saved.theme === "string" && saved.theme !== "vitrine";
   }
   if (typeof saved.accent === "number" && saved.designV === DESIGN_V) S.accentIdx = Math.min(saved.accent, theme().accents.length - 1);
+  loadSound(saved.sound);
   if (typeof saved.installLib === "string") S.installLib = saved.installLib;
   if (typeof saved.askFolder === "boolean") S.askFolder = saved.askFolder;
   if (typeof saved.motionOff === "boolean") S.motionOff = saved.motionOff;
@@ -1458,8 +1560,8 @@ export async function start() {
   if (!S.onboarded) S.screen = "onboarding";
   render(true);
   startInput({
-    onAction: (a) => { if (!S.testing) onAction(a); },
-    onPadChange: (kind) => { S.pad = kind; if (!S.overlay && S.screen !== "controls") render(); },
+    onAction: (a) => { resumeAudio(); if (!S.testing) onAction(a); },
+    onPadChange: (kind) => { if (kind !== "none" && S.pad === "none") sfx("connect"); S.pad = kind; if (!S.overlay && S.screen !== "controls") render(); },
   });
   setInterval(tickClock, 10_000);
   let last = 0;
