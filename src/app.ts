@@ -7,7 +7,7 @@
 import { api, inTauri, isWindows, shortcutLocalId, type Api } from "./api";
 import { clearBackgroundArt, setBackground, setBackgroundArt } from "./background";
 import { GLYPHS, startInput, type Action, type PadKind } from "./input";
-import { applyTokens, THEMES, type Theme } from "./theme";
+import { applyTokens, baseOf, newerBase, resolveBuiltin, THEMES, type Theme } from "./theme";
 import { cloneTheme, exportTheme, isTheme, q, QUESTIONS, STEPS, type Opt, type Question } from "./style";
 import { padSvg, updatePad, type PadFamily } from "./pad";
 import type { XboxStatus, ConnectorStatus, Game, InputProfile, InputStatus, LibInfo, SteamWebStatus } from "./types";
@@ -465,9 +465,9 @@ function themeCards(): string {
 
 function appearanceHtml(): string {
   const t = theme();
-  return `<div class="screen top-pad">${crumb("Ajustes", "Aparência")}<h2 class="sec">Tema</h2><p class="lead">O layout muda junto: blocos, cartões e animações.</p>${themeCards()}
+  return `<div class="screen top-pad">${crumb("Ajustes", "Aparência")}<h2 class="sec">Tema</h2><p class="lead">O layout muda junto: blocos, cartões e animações.</p>${themeCards()}${newerBase(t) ? `<p class="lead">O tema base deste estilo foi atualizado.</p>` : ""}
     <h2 class="sec">Cor de destaque</h2><div class="swatches">${t.accents.map((a, i) => `<button class="f swatch${i === S.accentIdx ? " on" : ""}" data-k="ac:${i}" data-do="accent" data-i="${i}" style="background:${a.c}" aria-label="${esc(a.name)}"></button>`).join("")}</div>
-    <div class="actions">${btn("Criar meu estilo", null, { primary: true, k: "ap:new", act: "style-new" })}${t.id.startsWith("custom-") ? btn("Editar este estilo", null, { k: "ap:edit", act: "style-edit" }) + btn("Excluir", null, { k: "ap:del", act: "style-del", danger: true }) : ""}</div>
+    <div class="actions">${btn("Criar meu estilo", null, { primary: true, k: "ap:new", act: "style-new" })}${btn("Restaurar visual padrão", null, { k: "ap:reset", act: "theme-reset" })}${t.id.startsWith("custom-") ? btn("Editar este estilo", null, { k: "ap:edit", act: "style-edit" }) + (newerBase(t) ? btn("Atualizar base", null, { k: "ap:upd", act: "style-update" }) : "") + btn("Excluir", null, { k: "ap:del", act: "style-del", danger: true }) : ""}</div>
     <div class="stack narrow">${toggle("Reduzir movimento", S.motionOff, "mo", "toggle-motion", "Desliga animações de fundo e transições")}</div></div>${hints([["a", "Escolher"], ["b", "Voltar"]])}`;
 }
 
@@ -563,6 +563,7 @@ function discardDraft() { S.draft = null; applyTokensNow(); }
 
 function startStyle(edit: boolean) {
   S.draft = cloneTheme(theme());
+  if (!S.draft.id.startsWith("custom-") || !S.draft.base) S.draft.base = baseOf(theme());
   S.draftBase = cloneTheme(S.draft);
   S.editingId = edit ? theme().id : null;
   S.styleStep = edit ? 1 : 0;
@@ -1031,8 +1032,10 @@ async function doAction(what: string, el: HTMLElement) {
     case "accent": S.accentIdx = Number(el.dataset.i); applyTheme(); break;
     case "style-new": startStyle(false); break;
     case "style-edit": startStyle(true); break;
+    case "theme-reset": confirmDo({ title: "Restaurar o visual padrão?", text: "Volta para o Palco e a cor de destaque original. Seus estilos próprios continuam na lista.", ok: "Restaurar", run: () => { S.themeIdx = Math.max(0, THEMES.findIndex((x) => x.id === "vitrine")); S.accentIdx = 0; applyTheme(); toast("Visual padrão restaurado"); } }); break;
+    case "style-update": { const nb = newerBase(theme()); if (nb) confirmDo({ title: "Atualizar a base deste estilo?", text: `Troca o layout e as cores pelos do tema ${nb.name} atual. As mudanças que você fez neste estilo serão perdidas.`, ok: "Atualizar", danger: true, run: () => { const cur = theme(); const fresh = cloneTheme(nb); fresh.id = cur.id; fresh.name = cur.name; fresh.base = baseOf(nb); delete fresh.replaces; THEMES[S.themeIdx] = fresh; S.accentIdx = 0; applyTheme(); toast("Estilo atualizado"); } }); break; }
     case "style-del": confirmDo({ title: `Excluir ${theme().name}?`, text: "O estilo some desta lista. Não dá para desfazer.", ok: "Excluir", danger: true, run: () => { THEMES.splice(S.themeIdx, 1); S.themeIdx = 0; S.accentIdx = 0; applyTheme(); toast("Estilo excluído"); } }); break;
-    case "st-base": { const i = Number(el.dataset.i); S.draftBaseIdx = i; const keep = S.draft!; S.draft = cloneTheme(THEMES[i]); S.draft.id = keep.id; S.draft.name = keep.name; S.draftBase = cloneTheme(S.draft); refreshDraft(); break; }
+    case "st-base": { const i = Number(el.dataset.i); S.draftBaseIdx = i; const keep = S.draft!; S.draft = cloneTheme(THEMES[i]); S.draft.id = keep.id; S.draft.name = keep.name; S.draft.base = baseOf(THEMES[i]); delete S.draft.replaces; S.draftBase = cloneTheme(S.draft); refreshDraft(); break; }
     case "st-set": S.fk = el.dataset.k ?? ""; setQ(el.dataset.q!, Number(el.dataset.i)); break;
     case "st-adj": S.fk = el.dataset.k ?? ""; adjust(el.dataset.q!, 1); break;
     case "st-next": S.styleStep = Math.min(4, S.styleStep + 1); S.fk = ""; render(true); break;
@@ -1424,7 +1427,7 @@ export async function start() {
   S.api = await api;
   const saved = await S.api.loadSettings().catch(() => ({}) as Record<string, unknown>);
   if (Array.isArray(saved.customThemes)) for (const c of saved.customThemes) if (isTheme(c) && c.id.startsWith("custom-") && !THEMES.some((t) => t.id === c.id)) THEMES.push(c);
-  const ti = THEMES.findIndex((t) => t.id === saved.theme);
+  const ti = THEMES.findIndex((t) => t.id === saved.theme || t.id === resolveBuiltin(saved.theme)?.id);
   if (saved.designV === DESIGN_V) { if (ti >= 0) S.themeIdx = ti; }
   else {
     S.themeIdx = Math.max(0, THEMES.findIndex((t) => t.id === "vitrine"));
@@ -1453,6 +1456,8 @@ export async function start() {
   await refresh();
   tickClock();
   saveSettings();
+  const stale = THEMES.find((x) => newerBase(x));
+  if (stale && !migratedDesign) toast(`O tema base de "${stale.name}" foi atualizado. Veja em Ajustes, Aparência`);
   if (migratedDesign) toast("Visual atualizado para o Palco. Outros temas continuam em Ajustes, Aparência");
 }
 

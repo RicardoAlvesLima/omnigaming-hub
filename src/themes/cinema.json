@@ -1,26 +1,80 @@
 {
   "id": "cinema",
   "name": "Cinema",
+  "version": 2,
+  "replaces": [],
   "tokens": {
-    "bg": "#0B0D10", "panel": "#1E232B", "foot": "#07080A", "text": "#F2F4F7", "muted": "#C3C9D2",
-    "body": "#D9DEE5", "dim": "#8D96A3", "line": "#3A424E",
+    "bg": "#0B0D10",
+    "panel": "#1E232B",
+    "foot": "#07080A",
+    "text": "#F2F4F7",
+    "muted": "#C3C9D2",
+    "body": "#D9DEE5",
+    "dim": "#8D96A3",
+    "line": "#3A424E",
     "fontDisplay": "Bahnschrift, 'Segoe UI Variable Display', 'Segoe UI', sans-serif",
     "fontBody": "'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif",
     "radius": 6
   },
   "accents": [
-    { "name": "Branco", "c": "#FFFFFF", "on": "#0B0D10" },
-    { "name": "Vermelho", "c": "#FF5A5F", "on": "#0B0D10" },
-    { "name": "Azul", "c": "#6AB7FF", "on": "#0B0D10" }
+    {
+      "name": "Branco",
+      "c": "#FFFFFF",
+      "on": "#0B0D10"
+    },
+    {
+      "name": "Vermelho",
+      "c": "#FF5A5F",
+      "on": "#0B0D10"
+    },
+    {
+      "name": "Azul",
+      "c": "#6AB7FF",
+      "on": "#0B0D10"
+    }
   ],
   "layout": {
-    "blocks": ["header", "hero", "shelves"],
-    "hero": { "height": 520, "art": "hero", "showDescription": false },
-    "shelves": { "card": "landscape", "cardWidth": 260, "gap": 14, "labels": false }
+    "blocks": [
+      "header",
+      "hero",
+      "shelves"
+    ],
+    "hero": {
+      "height": 520,
+      "art": "hero",
+      "showDescription": false
+    },
+    "shelves": {
+      "card": "landscape",
+      "cardWidth": 260,
+      "gap": 14,
+      "labels": false
+    }
   },
-  "animation": { "focus": "glow", "background": "particles", "speed": 260 },
+  "animation": {
+    "focus": "glow",
+    "background": "particles",
+    "speed": 260
+  },
   "tabs": [
-    { "name": "Início", "rows": [{ "label": "Recentes", "source": "recent", "limit": 20 }] },
-    { "name": "Todos", "rows": [{ "label": "Todos", "source": "all" }] }
+    {
+      "name": "Início",
+      "rows": [
+        {
+          "label": "Recentes",
+          "source": "recent",
+          "limit": 20
+        }
+      ]
+    },
+    {
+      "name": "Todos",
+      "rows": [
+        {
+          "label": "Todos",
+          "source": "all"
+        }
+      ]
+    }
   ]
 }
