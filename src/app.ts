@@ -5,7 +5,7 @@
 // com a classe `f` recebe foco e o direcional escolhe o vizinho mais próximo.
 
 import { api, isWindows, shortcutLocalId, type Api } from "./api";
-import { setBackground, setBackgroundArt } from "./background";
+import { clearBackgroundArt, setBackground, setBackgroundArt } from "./background";
 import { GLYPHS, startInput, type Action, type PadKind } from "./input";
 import { applyTokens, THEMES, type Theme } from "./theme";
 import { cloneTheme, exportTheme, isTheme, q, QUESTIONS, STEPS, type Opt, type Question } from "./style";
@@ -98,9 +98,12 @@ const nInstalls = () => Object.keys(S.installs).length;
 const saveSettings = () =>
   void S.api.saveSettings({
     theme: theme().id, accent: S.accentIdx, gameProfiles: S.gameProfiles, installLib: S.installLib,
-    askFolder: S.askFolder, favs: S.favs, onboarded: S.onboarded, motionOff: S.motionOff, padModel: S.padModel,
+    askFolder: S.askFolder, favs: S.favs, onboarded: S.onboarded, motionOff: S.motionOff, padModel: S.padModel, designV: DESIGN_V,
     customThemes: THEMES.filter((x) => x.id.startsWith("custom-")),
   });
+
+/** Versão do visual. Quem salvou outro tema antes do Palco volta para ele uma vez (os temas próprios continuam na lista). */
+const DESIGN_V = 2;
 
 const rtf = new Intl.RelativeTimeFormat("pt-BR", { numeric: "auto" });
 function ago(ts?: number | null): string | null {
@@ -123,6 +126,7 @@ const img = (url: string | null | undefined, cls: string) =>
   url ? `<img class="${cls}" src="${esc(S.api.imageUrl(url))}" alt="" loading="lazy">` : "";
 
 let toastTimer = 0;
+let migratedDesign = false;
 export function toast(msg: string) {
   const t = $("#toast");
   t.textContent = msg;
@@ -867,6 +871,7 @@ function render(resetScroll = false) {
   app.dataset.screen = S.screen;
   app.innerHTML = screenHtml();
   const sc = app.querySelector(".screen"); if (sc) sc.scrollTop = top;
+  if (!["home", "library", "game"].includes(S.screen)) clearBackgroundArt();
   if (!S.overlay) restoreFocus();
   tickClock();
   const f = document.getElementById("steam-form");
@@ -1409,8 +1414,12 @@ export async function start() {
   const saved = await S.api.loadSettings().catch(() => ({}) as Record<string, unknown>);
   if (Array.isArray(saved.customThemes)) for (const c of saved.customThemes) if (isTheme(c) && c.id.startsWith("custom-") && !THEMES.some((t) => t.id === c.id)) THEMES.push(c);
   const ti = THEMES.findIndex((t) => t.id === saved.theme);
-  if (ti >= 0) S.themeIdx = ti;
-  if (typeof saved.accent === "number") S.accentIdx = Math.min(saved.accent, theme().accents.length - 1);
+  if (saved.designV === DESIGN_V) { if (ti >= 0) S.themeIdx = ti; }
+  else {
+    S.themeIdx = Math.max(0, THEMES.findIndex((t) => t.id === "vitrine"));
+    migratedDesign = typeof saved.theme === "string" && saved.theme !== "vitrine";
+  }
+  if (typeof saved.accent === "number" && saved.designV === DESIGN_V) S.accentIdx = Math.min(saved.accent, theme().accents.length - 1);
   if (typeof saved.installLib === "string") S.installLib = saved.installLib;
   if (typeof saved.askFolder === "boolean") S.askFolder = saved.askFolder;
   if (typeof saved.motionOff === "boolean") S.motionOff = saved.motionOff;
@@ -1432,6 +1441,8 @@ export async function start() {
   window.addEventListener("focus", () => { if (Date.now() - last > 5000) { last = Date.now(); void refresh(); } });
   await refresh();
   tickClock();
+  saveSettings();
+  if (migratedDesign) toast("Visual atualizado para o Palco. Outros temas continuam em Ajustes, Aparência");
 }
 
 function applyTokensNow() {

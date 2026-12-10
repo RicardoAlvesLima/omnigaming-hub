@@ -35,6 +35,11 @@ export function setBackgroundArt(url: string | null): void {
   next.src = url;
 }
 
+/** Fora das telas de jogos o fundo fica neutro: tira a arte do último jogo em foco. */
+export function clearBackgroundArt(): void {
+  el().querySelectorAll<HTMLImageElement>("img.blur").forEach((i) => { i.classList.remove("on"); delete i.dataset.src; });
+}
+
 function particles(host: HTMLElement) {
   const c = document.createElement("canvas");
   host.appendChild(c);
