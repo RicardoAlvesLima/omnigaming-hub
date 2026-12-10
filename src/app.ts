@@ -9,6 +9,7 @@ import { setBackground, setBackgroundArt } from "./background";
 import { GLYPHS, startInput, type Action, type PadKind } from "./input";
 import { applyTokens, THEMES, type Theme } from "./theme";
 import { cloneTheme, exportTheme, isTheme, q, QUESTIONS, STEPS, type Opt, type Question } from "./style";
+import { padSvg, updatePad, type PadFamily } from "./pad";
 import type { XboxStatus, ConnectorStatus, Game, InputProfile, InputStatus, LibInfo, SteamWebStatus } from "./types";
 
 type Screen =
@@ -66,6 +67,10 @@ const S = {
   styleStep: 0,
   syncNote: "",
   advTab: 0,
+  padModel: "auto" as "auto" | PadFamily,
+  /** Família do controle em uso segundo o serviço de entrada (vale quando a Gamepad API não vê o controle). */
+  padSvc: "none" as "none" | PadFamily,
+  testing: false,
 };
 
 // ---------- utilidades ----------
@@ -73,7 +78,9 @@ const S = {
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const theme = (): Theme => THEMES[S.themeIdx];
-const glyph = () => GLYPHS[S.pad === "playstation" ? "playstation" : "xbox"];
+/** Família do controle em uso: a escolhida à mão ou a do controle ligado. */
+const padFamily = (): PadFamily => (S.padModel !== "auto" ? S.padModel : S.pad === "playstation" || (S.pad === "none" && S.padSvc === "playstation") ? "playstation" : "xbox");
+const glyph = () => GLYPHS[padFamily()];
 const steamConnected = () => !!(S.steamWeb?.hasKey || S.steamWeb?.loggedIn);
 const xboxConnected = () => !!S.xbox?.loggedIn;
 const OS_NAMES: Record<string, string> = { windows: "Windows", linux: "Linux", macos: "macOS" };
@@ -91,7 +98,7 @@ const nInstalls = () => Object.keys(S.installs).length;
 const saveSettings = () =>
   void S.api.saveSettings({
     theme: theme().id, accent: S.accentIdx, gameProfiles: S.gameProfiles, installLib: S.installLib,
-    askFolder: S.askFolder, favs: S.favs, onboarded: S.onboarded, motionOff: S.motionOff,
+    askFolder: S.askFolder, favs: S.favs, onboarded: S.onboarded, motionOff: S.motionOff, padModel: S.padModel,
     customThemes: THEMES.filter((x) => x.id.startsWith("custom-")),
   });
 
@@ -221,6 +228,8 @@ function toggle(label: string, on: boolean, k: string, act: string, hint = ""): 
 
 // ---------- telas ----------
 
+const heroMeta = (h: Game) => [h.sourceLabel, hours(h.playtimeMinutes), ago(h.lastPlayed) ? `última vez ${ago(h.lastPlayed)!.toLowerCase()}` : null].filter(Boolean).join(" · ");
+
 function homeHtml(): string {
   const g = glyph();
   const t = theme();
@@ -238,10 +247,10 @@ function homeHtml(): string {
       const art = t.layout.hero.art === "hero" ? hero.art.hero ?? hero.art.landscape : hero.art.landscape;
       body += `<section class="hero"><div class="info">
         <span class="eyebrow">${rec.length ? "Continuar jogando" : "Instalado neste PC"}</span>
-        <h1>${esc(hero.title)}</h1>
-        <p class="meta">${[hero.sourceLabel, hours(hero.playtimeMinutes), ago(hero.lastPlayed) ? `última vez ${ago(hero.lastPlayed)!.toLowerCase()}` : null].filter(Boolean).join(" · ")}</p>
-        <div class="actions">${btn("Jogar", g.a, { primary: true, k: "hero:play", act: "play", extra: `data-gid="${esc(hero.id)}"`, first: true })}${btn("Detalhes", g.y, { k: "hero:open", act: "open-game", extra: `data-gid="${esc(hero.id)}"` })}</div>
-      </div><div class="hero-art" style="--h:${hue(hero.id)}"><span class="fallback">${esc(initials(hero.title))}</span>${img(art, "art")}</div></section>`;
+        <h1 id="hero-title">${esc(hero.title)}</h1>
+        <p class="meta" id="hero-meta">${esc(heroMeta(hero))}</p>
+        <div class="actions">${btn("Jogar", g.a, { primary: true, k: "hero:play", act: "play", extra: `data-gid="${esc(hero.id)}" id="hero-play"`, first: true })}${btn("Detalhes", g.y, { k: "hero:open", act: "open-game", extra: `data-gid="${esc(hero.id)}" id="hero-open"` })}</div>
+      </div>${t.animation.background === "art-blur" ? "" : `<div class="hero-art" style="--h:${hue(hero.id)}"><span class="fallback">${esc(initials(hero.title))}</span>${img(art, "art")}</div>`}</section>`;
     }
     const firstShelf = !(hero && t.layout.blocks.includes("hero"));
     body += shelf("Jogados recentemente", rec.slice(0, 12), "rec", firstShelf);
@@ -317,16 +326,17 @@ function downloadsHtml(): string {
   return `${header("downloads")}<div class="screen narrow-screen">${body}</div>${hints([["a", "Abrir o jogo"], ["lbrb", "Trocar destino"]])}`;
 }
 
-function tile(title: string, text: string, icon: string, to: string, first = false): string {
-  return `<button class="f tile" data-k="t:${to}" data-do="go" data-to="${to}" data-push="1"${first ? " data-first" : ""}><i>${icon}</i><b>${title}</b><small>${esc(text)}</small></button>`;
+function tile(title: string, text: string, icon: string, to: string, first = false, extra = ""): string {
+  return `<button class="f tile" data-k="t:${to}" data-do="go" data-to="${to}" data-push="1"${first ? " data-first" : ""}><i>${icon}</i><b>${title}</b><small>${esc(text)}</small>${extra}</button>`;
 }
+const chipOk = (on: boolean, label: string) => `<span class="st-chip${on ? " ok" : ""}"><i></i>${esc(label)}</span>`;
 
 function settingsHtml(): string {
   const accs = [S.steamWeb?.loggedIn ? `Steam: ${S.steamWeb.accountName ?? "conectada"}` : S.steamWeb?.hasKey ? "Steam: chave de API" : "", xboxConnected() ? `Xbox: ${S.xbox?.gamertag ?? "conectada"}` : ""].filter(Boolean);
   const acc = accs.length ? accs.join(" · ") : "Nenhuma loja conectada";
   const n = S.games.filter((g) => g.connector === "shortcut").length;
   return `${header("settings")}<div class="screen"><h2 class="sec">Ajustes</h2><p class="lead">Tudo que é do app fica aqui. O que é de um jogo fica na página dele.</p>
-    <div class="tiles">${tile("Contas e lojas", `${acc} · ${n} ${n === 1 ? "atalho" : "atalhos"}`, "☁", "accounts", true)}${tile("Controles", S.pad === "none" ? "Nenhum controle conectado" : "Perfis e teste de botões", "◎", "controls")}${tile("Aparência", `Tema ${theme().name}`, "◐", "appearance")}${tile("Instalação", S.installLib ? `Pasta padrão: ${S.installLib}` : "Pasta padrão e SteamCMD", "↓", "install-settings")}${tile("Sobre", "Versão 0.1 · licença GPLv3", "i", "about")}</div></div>${hints([["a", "Abrir"], ["lbrb", "Trocar destino"]])}`;
+    <div class="tiles">${tile("Contas e lojas", `${acc} · ${n} ${n === 1 ? "atalho" : "atalhos"}`, "☁", "accounts", true, `<span class="st-row">${chipOk(!!steamConnected(), "Steam")}${chipOk(!!xboxConnected(), "Xbox")}</span>`)}${tile("Controles", S.pad === "none" ? "Nenhum controle conectado" : `${modelLabel()} · perfis e teste de botões`, "◎", "controls", false, padSvg(padFamily(), "mini"))}${tile("Aparência", `Tema ${theme().name}`, "◐", "appearance")}${tile("Instalação", S.installLib ? `Pasta padrão: ${S.installLib}` : "Pasta padrão e SteamCMD", "↓", "install-settings")}${tile("Sobre", "Versão 0.1 · licença GPLv3", "i", "about")}</div></div>${hints([["a", "Abrir"], ["lbrb", "Trocar destino"]])}`;
 }
 
 function accountsHtml(): string {
@@ -387,19 +397,44 @@ function steamHtml(): string {
   return `<div class="screen top-pad">${crumb("Contas e lojas", "Conectar Steam")}${steps}${main}</div>${hints(S.qr ? [["b", "Cancelar"], ["y", "Outro método"]] : [["a", "Escolher"], ["b", "Voltar"]])}`;
 }
 
+const FAMILY_NAME: Record<PadFamily, string> = { playstation: "DualSense", xbox: "Controle Xbox" };
+function modelLabel(): string {
+  if (S.padModel !== "auto") return FAMILY_NAME[S.padModel];
+  return S.pad === "none" && S.padSvc === "none" ? `Automático: nenhum ligado, mostrando ${FAMILY_NAME[padFamily()]}` : `Automático: ${FAMILY_NAME[padFamily()]}`;
+}
+
 function controlsHtml(): string {
-  return `<div class="screen top-pad">${crumb("Ajustes", "Controles")}
-    <div class="ctl-grid">
-      <section><h3>Conectados</h3><div class="ctl-list" id="ctl-pads"><p class="dim">Procurando…</p></div></section>
-      <section><h3>Perfil agora <small class="dim">(cada jogo escolhe o seu na página dele)</small></h3>
-        <div class="ctl-list">${S.profiles.map((p, i) => `<button class="f ctl-item" data-k="p:${p.id}" data-do="set-profile" data-profile="${p.id}"${i === 0 ? " data-first" : ""}><b>${esc(p.name)}</b><small>${esc(p.description)}</small></button>`).join("")}</div></section>
-      <section class="live"><h3>Teste</h3>
-        <div class="sticks"><span class="stick"><i id="ls"></i></span><span class="stick"><i id="rs"></i></span></div>
-        <div class="trig"><span>LT</span><b><i id="lt"></i></b><span>RT</span><b><i id="rt"></i></b></div>
-        <div class="chips-test">${["a", "b", "x", "y", "lb", "rb", "back", "start", "guide", "ls", "rs", "up", "down", "left", "right"].map((b) => `<span class="chip-t" data-chip="${b}">${b.toUpperCase()}</span>`).join("")}</div></section>
+  const g = glyph();
+  const fam = padFamily();
+  const key = (t: string, label: string) => `<span class="lg"><kbd class="round">${t}</kbd>${label}</span>`;
+  const legend = [key(g.a, "Abrir e confirmar"), key(g.b, "Voltar"), key(g.y, "Favoritar"), key(g.x, "Mudar a ordem"), `<span class="lg"><kbd>${g.lb} ${g.rb}</kbd>Trocar de destino</span>`, `<span class="lg"><kbd>${g.menu}</kbd>Ajustes rápidos</span>`].join("");
+  return `<div class="screen top-pad ctl">${crumb("Ajustes", "Controles")}
+    <div class="ctl-top"><h1>Controles</h1><p>${esc(modelLabel())}</p></div>
+    <div class="ctl-cols">
+      <div class="ctl-left">
+        <button class="f row-item" data-k="c:model" data-do="ctl-model" data-first><span><b>Modelo do controle</b><small>O desenho e os símbolos dos botões seguem o modelo. No automático, o Hub reconhece o controle ligado.</small></span><em>${S.padModel === "auto" ? "Automático" : esc(FAMILY_NAME[S.padModel])}</em></button>
+        <button class="f row-item" data-k="c:test" data-do="ctl-test"><span><b>Testar controle</b><small>Abre uma tela só para o teste: nada no Hub reage enquanto você aperta. Segure ${g.b} por 2 segundos para sair.</small></span><em>Abrir teste</em></button>
+        <h3>Perfil agora <small class="dim">(cada jogo escolhe o seu na página dele)</small></h3>
+        <div class="ctl-list">${S.profiles.map((p) => `<button class="f ctl-item" data-k="p:${p.id}" data-do="set-profile" data-profile="${p.id}"><b>${esc(p.name)}</b><small>${esc(p.description)}</small></button>`).join("")}</div>
+        <h3>Conectados</h3><div class="ctl-list" id="ctl-pads"><p class="dim">Procurando…</p></div>
+      </div>
+      <div class="ctl-panel">${padSvg(fam, "big")}<div class="legend">${legend}</div></div>
     </div>
     <p class="drivers" id="ctl-drivers"></p>
-    <p class="dim">Durante um jogo, segure o botão ${S.pad === "playstation" ? "PS" : "Xbox"} (ou Back + Start) para voltar ao Hub.</p></div>${hints([["a", "Escolher"], ["b", "Voltar"]])}`;
+    <p class="dim">Durante um jogo, segure o botão ${fam === "playstation" ? "PS" : "Xbox"} (ou Back + Start) para voltar ao Hub.</p>
+    ${S.testing ? testHtml(fam) : ""}</div>${S.testing ? "" : hints([["a", "Escolher"], ["b", "Voltar"]])}`;
+}
+
+function testHtml(fam: PadFamily): string {
+  const g = glyph();
+  return `<div class="ctl-test"><div class="ct-head"><div><p>${esc(modelLabel())}</p><h1>Teste do controle</h1></div>
+    <p class="ct-note">Enquanto o teste está aberto, nenhum botão mexe no Hub. No teclado: setas, Enter, Backspace, X, Y, Q, E, e Z e C são os gatilhos.</p></div>
+    <div class="ct-main">${padSvg(fam, "huge")}
+      <div class="ct-read"><div><small>Último botão</small><b id="ct-last">Aperte algum botão</b></div>
+        <div><small>Analógicos</small><div class="ct-sticks"><span class="stick"><i id="ct-ls"></i></span><span class="stick"><i id="ct-rs"></i></span></div></div>
+        <div><small>Gatilhos</small><b id="ct-trg"></b></div></div></div>
+    <div class="ct-foot"><span class="lg"><kbd class="round">${g.b}</kbd>Segure por 2 segundos para sair</span><span class="ct-bar"><i id="ct-hold"></i></span><span class="grow"></span>
+      <button class="link" data-do="ctl-test-exit">Sair com o mouse</button></div></div>`;
 }
 
 function miniLayout(t: Theme): string {
@@ -739,7 +774,18 @@ function focusEl(el: HTMLElement, smooth = true) {
   if (gm && !S.overlay) {
     const u = gm.art.hero ?? gm.art.landscape;
     if (u) setBackgroundArt(S.api.imageUrl(u));
+    if (S.screen === "home" && el.classList.contains("card") && installedOnly(gm)) updateHero(gm);
   }
+}
+
+const installedOnly = (g: Game) => g.installed;
+/** No Início, o destaque acompanha o jogo em foco nas prateleiras. */
+function updateHero(g: Game) {
+  const set = (id: string, f: (e: HTMLElement) => void) => { const e = document.getElementById(id); if (e) f(e); };
+  set("hero-title", (e) => { e.textContent = g.title; });
+  set("hero-meta", (e) => { e.textContent = heroMeta(g); });
+  set("hero-play", (e) => { e.dataset.gid = g.id; });
+  set("hero-open", (e) => { e.dataset.gid = g.id; });
 }
 
 function restoreFocus() {
@@ -778,6 +824,7 @@ function pushHist() {
 
 function go(screen: Screen, o: { push?: boolean; game?: string } = {}) {
   S.syncNote = "";
+  S.testing = false;
   if (isStyle(S.screen) && !isStyle(screen)) discardDraft();
   if (S.screen === "steam" && screen !== "steam") qrStop();
   if (S.screen === "xbox" && screen !== "xbox") xboxStop();
@@ -986,6 +1033,9 @@ async function doAction(what: string, el: HTMLElement) {
     case "toggle-motion": S.motionOff = !S.motionOff; applyTheme(); break;
     case "toggle-ask": S.askFolder = !S.askFolder; saveSettings(); render(); break;
     case "default-lib": S.installLib = el.dataset.p ?? ""; saveSettings(); render(); break;
+    case "ctl-model": S.padModel = S.padModel === "auto" ? "playstation" : S.padModel === "playstation" ? "xbox" : "auto"; saveSettings(); render(); break;
+    case "ctl-test": startTest(); break;
+    case "ctl-test-exit": endTest(); break;
     case "set-profile": await S.api.inputSetProfile(el.dataset.profile!); void pollControls(); break;
     case "pick-pad": await S.api.inputSelectPad(Number(el.dataset.pad)); break;
     // instalar
@@ -1173,13 +1223,15 @@ async function pollControls() {
     if (hadFocus) restoreFocus();
   }
   document.querySelectorAll<HTMLElement>("[data-profile]").forEach((b) => b.classList.toggle("on", b.dataset.profile === st.profile));
-  document.querySelectorAll<HTMLElement>("[data-chip]").forEach((c) => c.classList.toggle("on", st.pressed.includes(c.dataset.chip!)));
-  const dot = (id: string, x: number, y: number) => { const e = document.getElementById(id); if (e) e.style.transform = `translate(${x * 34}px, ${y * 34}px)`; };
-  dot("ls", st.state.lx, st.state.ly);
-  dot("rs", st.state.rx, st.state.ry);
-  const bar = (id: string, v: number) => { const e = document.getElementById(id); if (e) e.style.width = `${Math.round(v * 100)}%`; };
-  bar("lt", st.state.lt);
-  bar("rt", st.state.rt);
+  lastSt = st;
+  const sel = st.pads.find((p) => p.selected) ?? st.pads[0];
+  const fam: "none" | PadFamily = !sel ? "none" : sel.family === "playstation" ? "playstation" : "xbox";
+  if (fam !== S.padSvc) {
+    S.padSvc = fam;
+    if (S.padModel === "auto" && padFamily() !== lastFam && !S.testing) { render(); return; }
+  }
+  lastFam = padFamily();
+  applyPad();
   const d = document.getElementById("ctl-drivers");
   if (d) {
     const line = (label: string, c: { ok: boolean; message: string }) => `<span class="${c.ok ? "ok" : "bad"}">${c.ok ? "✓" : "✕"} ${label}: ${esc(c.message)}</span>`;
@@ -1190,8 +1242,87 @@ async function pollControls() {
       st.error ? `<span class="bad">⚠ ${esc(st.error)}</span>` : "",
     ].filter(Boolean).join("");
   }
-  ctlTimer = window.setTimeout(pollControls, 120);
+  ctlTimer = window.setTimeout(pollControls, S.testing ? 50 : 120);
 }
+
+// ---------- teste do controle ----------
+
+let lastSt: InputStatus | null = null;
+let lastFam: PadFamily = "xbox";
+const kbd = new Set<string>();
+let lastBtn = "";
+let prevDown = new Set<string>();
+let holdSince = 0;
+const HOLD_MS = 2000;
+
+const TEST_KEYS: Record<string, string> = {
+  ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "a", " ": "a", Backspace: "b", Escape: "b",
+  x: "x", y: "y", q: "lb", e: "rb", z: "lt", c: "rt", t: "start", m: "start", Tab: "back",
+};
+const BTN_NAMES: Record<PadFamily, Record<string, string>> = {
+  playstation: { a: "Cruz", b: "Círculo", x: "Quadrado", y: "Triângulo", lb: "L1", rb: "R1", lt: "L2", rt: "R2", view: "Create", menu: "Options", guide: "Botão PS", pad: "Touchpad", ls: "L3", rs: "R3" },
+  xbox: { a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT", rt: "RT", view: "View", menu: "Menu", guide: "Xbox", ls: "Analógico esquerdo", rs: "Analógico direito" },
+};
+const DIRS: Record<string, string> = { up: "Direcional ↑", down: "Direcional ↓", left: "Direcional ←", right: "Direcional →" };
+
+function applyPad() {
+  const st = lastSt;
+  const pressed = new Set<string>([...(st?.pressed ?? []), ...kbd]);
+  const state = st?.state ?? { lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0 };
+  const lt = Math.max(state.lt, kbd.has("lt") ? 1 : 0), rt = Math.max(state.rt, kbd.has("rt") ? 1 : 0);
+  if (lt > 0.5) pressed.add("lt");
+  if (rt > 0.5) pressed.add("rt");
+  updatePad(document, { pressed: [...pressed], lx: state.lx, ly: state.ly, rx: state.rx, ry: state.ry, lt, rt });
+  if (!S.testing) return;
+  const names = BTN_NAMES[padFamily()];
+  const alias: Record<string, string> = { back: "view", start: "menu" };
+  const now = new Set([...pressed].map((p) => alias[p] ?? p));
+  for (const b of now) if (!prevDown.has(b)) lastBtn = DIRS[b] ?? names[b] ?? b.toUpperCase();
+  prevDown = now;
+  const set = (id: string, t: string) => { const e = document.getElementById(id); if (e) e.textContent = t; };
+  set("ct-last", lastBtn || "Aperte algum botão");
+  const lbl = padFamily() === "playstation" ? ["L2", "R2"] : ["LT", "RT"];
+  set("ct-trg", `${lbl[0]} ${Math.round(lt * 100)}%   ${lbl[1]} ${Math.round(rt * 100)}%`);
+  const dot = (id: string, x: number, y: number) => { const e = document.getElementById(id); if (e) e.style.transform = `translate(${x * 34}px, ${y * 34}px)`; };
+  dot("ct-ls", state.lx, state.ly);
+  dot("ct-rs", state.rx, state.ry);
+}
+
+function startTest() {
+  (document.activeElement as HTMLElement | null)?.blur();
+  S.testing = true; lastBtn = ""; prevDown = new Set(); holdSince = 0; kbd.clear();
+  render();
+  requestAnimationFrame(testLoop);
+}
+function endTest() {
+  if (!S.testing) return;
+  S.testing = false; kbd.clear(); holdSince = 0;
+  render();
+  toast("Teste encerrado");
+}
+/** Segurar o botão de voltar por 2 segundos encerra o teste, no controle ou no teclado. */
+function testLoop(ts: number) {
+  if (!S.testing) return;
+  const gp = navigator.getGamepads ? Array.from(navigator.getGamepads()).find((p) => p && p.connected) : null;
+  const held = kbd.has("b") || !!lastSt?.pressed.includes("b") || !!gp?.buttons[1]?.pressed;
+  if (held) holdSince ||= ts; else holdSince = 0;
+  const p = holdSince ? Math.min(1, (ts - holdSince) / HOLD_MS) : 0;
+  const bar = document.getElementById("ct-hold");
+  if (bar) bar.style.width = `${Math.round(p * 100)}%`;
+  if (p >= 1) { endTest(); return; }
+  requestAnimationFrame(testLoop);
+}
+window.addEventListener("keydown", (e) => {
+  if (!S.testing) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const k = TEST_KEYS[e.key] ?? TEST_KEYS[e.key.toLowerCase()];
+  if (k) { kbd.add(k); applyPad(); }
+}, true);
+window.addEventListener("keyup", (e) => {
+  if (!S.testing) return;
+  const k = TEST_KEYS[e.key] ?? TEST_KEYS[e.key.toLowerCase()];
+  if (k) { kbd.delete(k); applyPad(); }
+}, true);
 
 // ---------- entrada ----------
 
@@ -1276,6 +1407,7 @@ export async function start() {
   if (typeof saved.installLib === "string") S.installLib = saved.installLib;
   if (typeof saved.askFolder === "boolean") S.askFolder = saved.askFolder;
   if (typeof saved.motionOff === "boolean") S.motionOff = saved.motionOff;
+  if (saved.padModel === "playstation" || saved.padModel === "xbox") S.padModel = saved.padModel;
   if (typeof saved.onboarded === "boolean") S.onboarded = saved.onboarded;
   if (Array.isArray(saved.favs)) S.favs = saved.favs as string[];
   if (saved.gameProfiles && typeof saved.gameProfiles === "object") S.gameProfiles = saved.gameProfiles as Record<string, string>;
@@ -1285,7 +1417,7 @@ export async function start() {
   if (!S.onboarded) S.screen = "onboarding";
   render(true);
   startInput({
-    onAction,
+    onAction: (a) => { if (!S.testing) onAction(a); },
     onPadChange: (kind) => { S.pad = kind; if (!S.overlay && S.screen !== "controls") render(); },
   });
   setInterval(tickClock, 10_000);
