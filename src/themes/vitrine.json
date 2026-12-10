@@ -1,6 +1,8 @@
 {
   "id": "vitrine",
   "name": "Palco",
+  "version": 2,
+  "replaces": [],
   "tokens": {
     "bg": "#070B14",
     "panel": "#151C2B",

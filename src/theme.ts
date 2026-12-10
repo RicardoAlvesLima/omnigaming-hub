@@ -17,6 +17,12 @@ export interface Accent { name: string; c: string; on: string }
 export interface Theme {
   id: string;
   name: string;
+  /** Sobe quando o tema embutido muda de verdade. Estilos próprios guardam a versão da base. */
+  version?: number;
+  /** Ids antigos que este tema substitui. */
+  replaces?: string[];
+  /** Só em estilos próprios (`custom-`): de qual tema embutido saíram. */
+  base?: { id: string; version: number };
   tokens: {
     bg: string; panel: string; foot: string; text: string; muted: string; body: string; dim: string; line: string;
     fontDisplay: string; fontBody: string; radius: number;
@@ -38,6 +44,22 @@ export interface Theme {
 }
 
 export const THEMES: Theme[] = [vitrine, poster, cinema, contraste] as Theme[];
+
+/** Tema embutido que corresponde a um id salvo, seguindo `replaces`. Id desconhecido vira undefined. */
+export function resolveBuiltin(id: unknown): Theme | undefined {
+  if (typeof id !== "string") return undefined;
+  const builtin = THEMES.filter((t) => !t.id.startsWith("custom-"));
+  return builtin.find((t) => t.id === id) ?? builtin.find((t) => t.replaces?.includes(id));
+}
+
+export const baseOf = (t: Theme): { id: string; version: number } => t.base ?? { id: t.id, version: t.version ?? 1 };
+
+/** Tema embutido mais novo que a base de um estilo próprio, se houver. */
+export function newerBase(t: Theme): Theme | undefined {
+  if (!t.id.startsWith("custom-") || !t.base) return undefined;
+  const b = resolveBuiltin(t.base.id);
+  return b && (b.version ?? 1) > t.base.version ? b : undefined;
+}
 
 export function applyTokens(theme: Theme, accent: Accent) {
   const s = document.documentElement.style;
