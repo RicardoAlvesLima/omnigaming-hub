@@ -1224,6 +1224,8 @@ let lastPads = "";
 async function pollControls() {
   clearTimeout(ctlTimer);
   if (S.screen !== "controls") return;
+  // Durante o teste quem lê o controle é o testLoop, a cada quadro; aqui só espera.
+  if (S.testing) { ctlTimer = window.setTimeout(pollControls, 250); return; }
   let st: InputStatus;
   try { st = await S.api.inputStatus(); } catch { return; }
   if (S.screen !== "controls") return;
@@ -1258,7 +1260,7 @@ async function pollControls() {
       st.error ? `<span class="bad">⚠ ${esc(st.error)}</span>` : "",
     ].filter(Boolean).join("");
   }
-  ctlTimer = window.setTimeout(pollControls, S.testing ? 50 : 120);
+  ctlTimer = window.setTimeout(pollControls, 120);
 }
 
 // ---------- teste do controle ----------
@@ -1327,8 +1329,17 @@ function endTest() {
   toast("Teste encerrado");
 }
 /** Segurar o botão de voltar por 2 segundos encerra o teste, no controle ou no teclado. */
+let sampling = false;
+/** Lê o estado do controle uma vez por quadro (~60 Hz), sem empilhar chamadas se o serviço demorar. */
+function sampleTest() {
+  if (!inTauri) { if (lastSt) { lastSt = browserPad(lastSt); applyPad(); } return; }
+  if (sampling) return;
+  sampling = true;
+  S.api.inputStatus().then((st) => { sampling = false; if (S.testing) { lastSt = st; applyPad(); } }).catch(() => { sampling = false; });
+}
 function testLoop(ts: number) {
   if (!S.testing) return;
+  sampleTest();
   const gp = navigator.getGamepads ? Array.from(navigator.getGamepads()).find((p) => p && p.connected) : null;
   const held = kbd.has("b") || !!lastSt?.pressed.includes("b") || !!gp?.buttons[1]?.pressed;
   if (held) holdSince ||= ts; else holdSince = 0;
