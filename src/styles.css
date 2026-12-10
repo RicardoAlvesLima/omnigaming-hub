@@ -390,3 +390,69 @@ body[data-focus="scale"] .card:focus { transform: translateY(-6px) scale(1.03); 
 .ct-foot { display: flex; align-items: center; gap: 22px; font-size: 20px; }
 .ct-bar { width: 320px; height: 8px; border-radius: 4px; background: rgba(255,255,255,.15); overflow: hidden; }
 .ct-bar i { display: block; height: 100%; width: 0; background: var(--acc); }
+
+/* ======================================================================
+   Palco, segunda parte: tipografia larga, foco branco, abas sublinhadas,
+   superfícies sem borda, capas verticais e página do jogo sobre a arte.
+   ====================================================================== */
+html, body { font-stretch: 100%; }
+h1, h2, .brand, .tab, .eyebrow { font-stretch: 112%; }
+.brand { font-size: 22px; letter-spacing: 0; font-weight: 800; }
+.brand b { color: var(--text); font-weight: 800; }
+.hd { flex-basis: 92px; }
+.tabs { gap: 30px; }
+.tab { padding: 8px 2px; border-radius: 0; background: none !important; color: var(--dim); border-bottom: 3px solid transparent; font-size: 21px; }
+.tab.on { color: var(--text); border-bottom-color: var(--acc); }
+.tab:focus, .tab:focus-visible { outline: none; color: var(--text); border-bottom-color: #fff; }
+.tabs kbd { border: 0; background: rgba(255,255,255,.14); color: #fff; }
+.eyebrow { letter-spacing: .02em; text-transform: none; font-size: 20px; font-weight: 700; color: var(--acc); }
+.hero { min-height: var(--hero-h); align-items: flex-end; }
+.hero h1 { font-size: 84px; line-height: .96; font-weight: 850; font-stretch: 122%; letter-spacing: -1px; text-wrap: balance; }
+.hero .info { max-width: 70%; }
+.meta { color: var(--body); }
+
+/* foco branco, como no protótipo */
+.f:focus-visible, .f:focus { outline: 4px solid #fff; outline-offset: 3px; }
+.btn, .chip, .sortbtn { border: 0; background: rgba(255,255,255,.13); backdrop-filter: blur(10px); }
+.btn { height: 60px; padding: 0 30px 0 14px; }
+.btn:not(:has(kbd)) { padding-left: 30px; }
+.btn.primary { background: var(--acc); color: var(--onacc); }
+.btn:focus, .chip:focus, .sortbtn:focus { outline: none; background: #fff; color: #0A1020; }
+.btn.primary:focus { box-shadow: 0 0 0 4px #fff; background: var(--acc); }
+.btn:focus kbd { background: #0A1020; color: #fff; }
+.chip.on { background: rgba(255,255,255,.22); color: #fff; }
+.chip:focus.on { background: #fff; color: #0A1020; }
+kbd { background: rgba(255,255,255,.16); color: #fff; }
+.ft { background: linear-gradient(0deg, rgba(5,8,16,.92), rgba(5,8,16,0)); }
+
+/* capas verticais */
+.card { background: #1A2233; }
+body[data-focus="lift"] .card:focus { transform: scale(1.05); box-shadow: 0 0 0 4px #fff, 0 20px 40px rgba(0,0,0,.6); outline: none; z-index: 2; }
+.track { padding: 26px 64px 30px; }
+.grid { grid-template-columns: repeat(auto-fill, minmax(var(--card-w), 1fr)); gap: 26px 18px; padding: 22px 64px 30px; }
+.lc { display: flex; flex-direction: column; gap: 10px; }
+.lc .box { position: relative; width: 100%; aspect-ratio: 2 / 3; border-radius: var(--radius); overflow: hidden; transition: transform .14s, box-shadow .14s; }
+.lc .cap { font-size: 16px; line-height: 1.25; min-height: 40px; color: rgba(255,255,255,.72); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.lc:focus { outline: none; }
+.lc:focus .box { box-shadow: 0 0 0 4px #fff, 0 16px 34px rgba(0,0,0,.6); transform: translateY(-4px); }
+.lc:focus .cap { color: #fff; font-weight: 650; }
+.lc.ghost .art { filter: grayscale(.8) brightness(.7); }
+
+/* superfícies */
+.row-item, .tile, .ctl-item, .dl, .conn, .folder, .choice, .opt, .adv-row { background: rgba(255,255,255,.07); border: 2px solid transparent; border-radius: 16px; }
+.row-item:focus, .tile:focus, .ctl-item:focus, .dl:focus, .opt:focus, .adv-row:focus { outline: none; background: #fff; color: #0A1020; }
+.row-item:focus small, .tile:focus small, .ctl-item:focus small, .dl:focus small, .tile:focus i { color: #3A4660; }
+.row-item:focus em { border-color: #0A1020; }
+.ctl-item.on { border-color: var(--acc); box-shadow: none; }
+.tile i { color: var(--acc); }
+.tile:focus i { color: #0A1020; }
+.ctl-panel { border: 0; background: rgba(255,255,255,.06); }
+.st-chip { background: rgba(255,255,255,.1); }
+
+/* página do jogo: a arte é o fundo; o título cresce */
+.banner { background: none; flex-basis: 360px; }
+.banner .art, .banner .fallback { display: none; }
+.banner .fade { background: none; }
+.banner h1 { font-size: 84px; font-stretch: 122%; font-weight: 850; letter-spacing: -1px; }
+.tags span { background: rgba(255,255,255,.14); }
+.kv small, .row-item small { color: var(--dim); }
